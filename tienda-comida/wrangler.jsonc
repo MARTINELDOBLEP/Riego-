@@ -1,0 +1,9 @@
+{
+  "name": "tienda-comida",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-09-01",
+  "assets": { "directory": "./public" },
+  "durable_objects": { "bindings": [{ "name": "TIENDA", "class_name": "Tienda" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Tienda"] }],
+  "observability": { "enabled": true }
+}

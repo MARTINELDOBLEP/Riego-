@@ -1,0 +1,238 @@
+import { DurableObject } from 'cloudflare:workers';
+import { CONFIG, PRODUCTOS } from './inicial.js';
+import { Falla, ahoraChile, armarPedido, estadoLocal, limpiarConfig, limpiarProducto } from './reglas.js';
+
+const json = (d, status = 200, h = {}) => new Response(JSON.stringify(d), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...h } });
+const azar = n => { const L = 'abcdefghijkmnpqrstuvwxyz23456789'; return [...crypto.getRandomValues(new Uint8Array(n))].map(v => L[v % 32]).join(''); };
+const hex = b => [...new Uint8Array(b)].map(v => v.toString(16).padStart(2, '0')).join('');
+const enc = new TextEncoder();
+const firmar = async (clave, dato) => hex(await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', enc.encode(clave), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), enc.encode(dato)));
+const iguales = (a, b) => { if (a.length !== b.length) return false; let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; };
+const SESION = 30 * 864e5;
+// a qué estados se puede pasar desde cada uno
+const PASOS = { pago: ['nuevo', 'rechazado'], nuevo: ['preparando', 'rechazado'], preparando: ['listo', 'rechazado'], listo: ['camino', 'entregado', 'preparando'], camino: ['entregado', 'listo'], entregado: ['listo'], rechazado: [] };
+
+export default {
+  fetch(req, env) {
+    if (!new URL(req.url).pathname.startsWith('/api/')) return new Response('No encontrado', { status: 404 });
+    return env.TIENDA.get(env.TIENDA.idFromName('principal')).fetch(req);
+  },
+};
+
+export class Tienda extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS config(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS productos(id TEXT PRIMARY KEY, v TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS pedidos(id TEXT PRIMARY KEY, num INTEGER NOT NULL, clave TEXT UNIQUE, t INTEGER NOT NULL, dia TEXT NOT NULL, estado TEXT NOT NULL, total INTEGER NOT NULL, v TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS pedidos_dia ON pedidos(dia);
+      CREATE INDEX IF NOT EXISTS pedidos_estado ON pedidos(estado);
+      CREATE TABLE IF NOT EXISTS fotos(id TEXT PRIMARY KEY, tipo TEXT NOT NULL, datos BLOB NOT NULL);
+      CREATE TABLE IF NOT EXISTS usos(quien TEXT NOT NULL, t INTEGER NOT NULL);`);
+    if (!this.fila("SELECT v FROM config WHERE k='tienda'")) {
+      this.sql.exec("INSERT INTO config VALUES('tienda',?)", JSON.stringify(CONFIG));
+      for (const p of PRODUCTOS) this.sql.exec('INSERT INTO productos VALUES(?,?)', p.id, JSON.stringify(p));
+    }
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+
+  fila(q, ...a) { return this.sql.exec(q, ...a).toArray()[0]; }
+  get config() { return { ...CONFIG, ...JSON.parse(this.fila("SELECT v FROM config WHERE k='tienda'").v) }; }
+  get productos() { return this.sql.exec('SELECT v FROM productos').toArray().map(r => JSON.parse(r.v)).sort((a, b) => a.orden - b.orden); }
+  pedido(id) { const r = this.fila('SELECT * FROM pedidos WHERE id=?', id); return r && this.leer(r); }
+  leer(r) { return { ...JSON.parse(r.v), id: r.id, num: r.num, t: r.t, estado: r.estado, total: r.total }; }
+  guardar(o) { const { id, num, t, estado, total, ...v } = o; this.sql.exec('UPDATE pedidos SET estado=?, v=? WHERE id=?', estado, JSON.stringify(v), id); this.avisar('pedido:' + id); this.avisar('panel'); }
+  avisar(canal) { for (const w of this.ctx.getWebSockets(canal)) try { w.send(canal.split(':')[0]); } catch {} }
+
+  /** Límite simple por origen: evita abusos y ataques a la clave. */
+  frenar(quien, max, min, msg) {
+    const d = Date.now() - min * 6e4;
+    this.sql.exec('DELETE FROM usos WHERE t<?', Date.now() - 36e5);
+    if (this.fila('SELECT count(*) n FROM usos WHERE quien=? AND t>?', quien, d).n >= max) throw new Falla(msg, 429);
+    this.sql.exec('INSERT INTO usos VALUES(?,?)', quien, Date.now());
+  }
+
+  async conSesion(req) {
+    const m = /(?:^|;\s*)sesion=(\d+)\.([0-9a-f]{64})/.exec(req.headers.get('cookie') || '');
+    return !!(m && this.env.CLAVE_PANEL && +m[1] > Date.now() && iguales(m[2], await firmar(this.env.CLAVE_PANEL, 'sesion.' + m[1])));
+  }
+
+  async fetch(req) {
+    try { return await this.ruta(req, new URL(req.url)); } catch (e) {
+      if (e instanceof Falla) return json({ error: e.message, ...e.extra }, e.codigo);
+      console.error(e.stack || e);
+      return json({ error: 'Algo falló de nuestro lado. Intenta de nuevo.' }, 500);
+    }
+  }
+
+  async ruta(req, url) {
+    const [, , a, id, accion] = url.pathname.split('/'), post = req.method === 'POST', ip = req.headers.get('cf-connecting-ip') || 'local';
+    if (a === 'mp' && post) return this.avisoMP(req, url);
+    if (post && req.headers.get('origin') !== url.origin) throw new Falla('Origen no permitido.', 403);
+    const cuerpo = async () => { const t = await req.text(); if (t.length > 6e4) throw new Falla('Demasiados datos.', 413); try { const v = JSON.parse(t); if (v && typeof v === 'object') return v; } catch {} throw new Falla('Datos inválidos.'); };
+
+    if (a === 'menu') return json(this.menu());
+    if (a === 'foto' && id) {
+      const f = this.fila('SELECT tipo, datos FROM fotos WHERE id=?', id);
+      return f ? new Response(f.datos, { headers: { 'content-type': f.tipo, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } }) : new Response('No encontrada', { status: 404 });
+    }
+    if (a === 'ws') return this.conectar(req, url);
+    if (a === 'pedido' && post && !id) return this.crear(await cuerpo(), ip, url);
+    if (a === 'pedido' && id) {
+      let o = this.pedido(id);
+      if (!o) throw new Falla('No encontramos ese pedido.', 404);
+      if (post && accion === 'cuenta') { if (o.tipo !== 'mesa') throw new Falla('Solo para pedidos en la mesa.'); if (!o.cuenta) this.guardar({ ...o, cuenta: Date.now() }); }
+      if (post && accion === 'verificar' && o.estado === 'pago') { this.frenar('ver:' + ip, 30, 10, 'Espera un momento.'); await this.buscarPago(o); }
+      return json(this.publico(this.pedido(id)));
+    }
+    if (a === 'entrar' && post) {
+      if (!this.env.CLAVE_PANEL) throw new Falla('Falta crear el secreto CLAVE_PANEL en Cloudflare.', 503);
+      const b = await cuerpo(), k = 'comparar';
+      this.frenar('entrar:' + ip, 8, 10, 'Demasiados intentos. Espera 10 minutos.');
+      if (!iguales(await firmar(k, String(b.clave ?? '')), await firmar(k, this.env.CLAVE_PANEL))) throw new Falla('Clave incorrecta.', 401);
+      this.sql.exec('DELETE FROM usos WHERE quien=?', 'entrar:' + ip);
+      const v = Date.now() + SESION;
+      return json({ ok: true }, 200, { 'set-cookie': this.cookie(`${v}.${await firmar(this.env.CLAVE_PANEL, 'sesion.' + v)}`, SESION / 1000, url) });
+    }
+    if (a === 'salir' && post) return json({ ok: true }, 200, { 'set-cookie': this.cookie('', 0, url) });
+    if (a === 'panel') {
+      if (!await this.conSesion(req)) throw new Falla('Entra con tu clave.', 401);
+      if (!post) return json(this.panel());
+      return this.cambiar(id, id === 'foto' ? req : await cuerpo());
+    }
+    throw new Falla('No encontrado.', 404);
+  }
+  cookie(v, seg, url) { return `sesion=${v}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${seg}${url.protocol === 'https:' ? '; Secure' : ''}`; }
+
+  menu() {
+    const c = this.config;
+    return { tienda: c, local: estadoLocal(c), ahora: ahoraChile(), online: !!this.env.MP_TOKEN, productos: this.productos };
+  }
+  publico(o) { const { clave, mp, ...v } = o; return v; }
+
+  async conectar(req, url) {
+    if (req.headers.get('upgrade') !== 'websocket') throw new Falla('Se esperaba websocket.', 426);
+    if (req.headers.get('origin') !== url.origin) throw new Falla('Origen no permitido.', 403);
+    const c = url.searchParams.get('canal') || 'menu', canales = ['menu'];
+    if (c === 'panel') { if (!await this.conSesion(req)) throw new Falla('Entra con tu clave.', 401); canales.push('panel'); }
+    else for (const i of c.split(',').slice(0, 8)) if (/^[a-z0-9]{20}$/.test(i)) canales.push('pedido:' + i);
+    const [cli, srv] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(srv, canales);
+    return new Response(null, { status: 101, webSocket: cli });
+  }
+  webSocketMessage() {}
+  webSocketClose(w, codigo) { try { w.close(codigo === 1005 || codigo === 1006 ? 1000 : codigo); } catch {} }
+
+  async crear(b, ip, url) {
+    if (!/^[a-z0-9-]{16,64}$/i.test(b.clave)) throw new Falla('Vuelve a cargar la página e intenta de nuevo.');
+    // si el cliente toca dos veces o se corta internet, se devuelve el mismo pedido
+    const ya = () => { const r = this.fila('SELECT * FROM pedidos WHERE clave=?', b.clave); return r && this.leer(r); };
+    let o = ya();
+    if (!o) {
+      const n = armarPedido(b, this.config, this.productos, !!this.env.MP_TOKEN);
+      this.frenar('pedir:' + ip, 20, 10, 'Hiciste muchos pedidos seguidos. Espera unos minutos.');
+      const id = azar(20), num = (this.fila('SELECT max(num) n FROM pedidos').n || 100) + 1, t = Date.now(), { total, ...v } = n;
+      this.sql.exec('INSERT INTO pedidos VALUES(?,?,?,?,?,?,?,?)', id, num, b.clave, t, ahoraChile(t).fecha, n.pago === 'online' ? 'pago' : 'nuevo', total, JSON.stringify({ ...v, pagado: false }));
+      o = this.pedido(id);
+      this.avisar('panel');
+    }
+    if (o.estado === 'pago' && !o.link) {
+      try { o.link = await this.linkMP(o, url); this.guardar({ ...this.pedido(o.id), link: o.link }); } catch (e) {
+        console.error('Mercado Pago', e.message);
+        // sin link no hay cómo pagar: se borra para que pueda elegir otra forma
+        this.sql.exec("DELETE FROM pedidos WHERE id=? AND estado='pago'", o.id); this.avisar('panel');
+        throw new Falla('El pago en línea no está respondiendo. Elige otra forma de pago o intenta de nuevo.', 502);
+      }
+    }
+    return json(this.publico(this.pedido(o.id)));
+  }
+
+  /* ---- Mercado Pago (Checkout Pro) ---- */
+  async mp(ruta, body) {
+    const r = await fetch((this.env.MP_API || 'https://api.mercadopago.com') + ruta, { method: body ? 'POST' : 'GET', headers: { authorization: 'Bearer ' + this.env.MP_TOKEN, 'content-type': 'application/json' }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(12000) });
+    if (!r.ok) throw new Error(`${ruta.split('?')[0]} respondió ${r.status}`);
+    return r.json();
+  }
+  async linkMP(o, url) {
+    const vuelta = `${url.origin}/?pedido=${o.id}`;
+    const p = await this.mp('/checkout/preferences', {
+      items: [{ id: String(o.num), title: `Pedido ${o.num} en ${this.config.nombre}`, quantity: 1, currency_id: 'CLP', unit_price: o.total }],
+      external_reference: o.id, back_urls: { success: vuelta, pending: vuelta, failure: vuelta },
+      ...(url.protocol === 'https:' ? { auto_return: 'approved', notification_url: `${url.origin}/api/mp` } : {}),
+    });
+    if (!/^https?:\/\//.test(p.init_point || '')) throw new Error('sin link de pago');
+    return p.init_point;
+  }
+  /** El aviso no se cree tal cual: se le pregunta a Mercado Pago por ese pago. */
+  async avisoMP(req, url) {
+    if (!this.env.MP_TOKEN) return json({ ok: true });
+    let b = {}; try { b = JSON.parse((await req.text()).slice(0, 2e4)); } catch {}
+    const tipo = b?.type || url.searchParams.get('type') || url.searchParams.get('topic'), id = String(b?.data?.id || url.searchParams.get('data.id') || url.searchParams.get('id') || '');
+    if (tipo !== 'payment' || !/^\d{1,30}$/.test(id)) return json({ ok: true });
+    this.frenar('mp', 600, 10, 'Espera un momento.');
+    this.aplicarPago(await this.mp('/v1/payments/' + id));
+    return json({ ok: true });
+  }
+  async buscarPago(o) {
+    if (!this.env.MP_TOKEN) return;
+    try { for (const p of (await this.mp('/v1/payments/search?external_reference=' + o.id)).results || []) this.aplicarPago(p); } catch (e) { console.error('Mercado Pago', e.message); }
+  }
+  aplicarPago(p) {
+    const o = this.pedido(String(p.external_reference || ''));
+    if (!o || o.pago !== 'online' || o.pagado || p.status !== 'approved' || p.currency_id !== 'CLP' || p.transaction_amount < o.total) return;
+    this.guardar({ ...o, estado: o.estado === 'pago' ? 'nuevo' : o.estado, pagado: true, mp: String(p.id) });
+  }
+
+  /* ---- panel ---- */
+  panel() {
+    const hoy = ahoraChile().fecha;
+    const lista = this.sql.exec("SELECT * FROM pedidos WHERE dia=? OR estado IN ('nuevo','preparando','listo','camino') ORDER BY t DESC LIMIT 600", hoy).toArray().map(r => ({ ...this.publico(this.leer(r)), dia: r.dia }));
+    const dias = this.sql.exec("SELECT dia, sum(total) total, count(*) n FROM pedidos WHERE estado NOT IN ('pago','rechazado') GROUP BY dia ORDER BY dia DESC LIMIT 14").toArray();
+    return { ...this.menu(), hoy, pedidos: lista, dias };
+  }
+  async cambiar(que, b) {
+    if (que === 'estado') {
+      const o = this.pedido(String(b.id));
+      if (!o) throw new Falla('Ese pedido no existe.', 404);
+      if (o.estado !== b.estado) {
+        if (!PASOS[o.estado].includes(b.estado)) throw new Falla('Ese pedido ya cambió. Actualizamos la lista.', 409);
+        this.guardar({ ...o, estado: b.estado, motivo: b.estado === 'rechazado' ? String(b.motivo ?? '').slice(0, 120) : o.motivo });
+      }
+    } else if (que === 'pagado') {
+      const o = this.pedido(String(b.id));
+      if (!o) throw new Falla('Ese pedido no existe.', 404);
+      if (o.pago === 'online') throw new Falla('Los pagos en línea los confirma Mercado Pago.');
+      this.guardar({ ...o, pagado: !!b.pagado });
+    } else if (que === 'stock') {
+      for (const id of [].concat(b.id).slice(0, 500)) { const p = this.productos.find(z => z.id === id); if (p) this.sql.exec('UPDATE productos SET v=? WHERE id=?', JSON.stringify({ ...p, on: !!b.on, agotado: b.on ? 0 : Date.now() }), p.id); }
+      this.avisar('menu');
+    } else if (que === 'producto') {
+      const ps = this.productos, v = ps.find(z => z.id === b.id);
+      if (!v && ps.length >= 300) throw new Falla('Llegaste al máximo de 300 productos.');
+      const foto = /^[a-z0-9]{16}$/.test(b.foto) && this.fila('SELECT id FROM fotos WHERE id=?', b.foto) ? b.foto : '';
+      const p = limpiarProducto({ ...b, orden: v ? v.orden : Math.max(0, ...ps.map(z => z.orden)) + 1 }, v ? v.id : azar(10), foto);
+      if (p.destacado) for (const z of ps) if (z.destacado && z.id !== p.id) this.sql.exec('UPDATE productos SET v=? WHERE id=?', JSON.stringify({ ...z, destacado: false }), z.id);
+      this.sql.exec('INSERT INTO productos VALUES(?,?) ON CONFLICT(id) DO UPDATE SET v=excluded.v', p.id, JSON.stringify(p));
+      if (v?.foto && v.foto !== foto) this.sql.exec('DELETE FROM fotos WHERE id=?', v.foto);
+      this.avisar('menu');
+    } else if (que === 'borrar') {
+      const p = this.productos.find(z => z.id === b.id);
+      if (p) { this.sql.exec('DELETE FROM productos WHERE id=?', p.id); if (p.foto) this.sql.exec('DELETE FROM fotos WHERE id=?', p.foto); }
+      this.avisar('menu');
+    } else if (que === 'foto') {
+      const d = new Uint8Array(await b.arrayBuffer()), c = (...v) => v.every((x, i) => d[i] === x);
+      if (d.length > 1.5e6) throw new Falla('La foto es muy pesada.', 413);
+      const tipo = c(0xff, 0xd8, 0xff) ? 'image/jpeg' : c(0x89, 0x50, 0x4e, 0x47) ? 'image/png' : c(0x52, 0x49, 0x46, 0x46) && d[8] === 0x57 ? 'image/webp' : '';
+      if (!tipo) throw new Falla('Usa una foto JPG, PNG o WebP.');
+      const id = azar(16);
+      this.sql.exec('INSERT INTO fotos VALUES(?,?,?)', id, tipo, d);
+      return json({ id });
+    } else if (que === 'config') {
+      this.sql.exec("UPDATE config SET v=? WHERE k='tienda'", JSON.stringify(limpiarConfig(b, this.config)));
+      this.avisar('menu');
+    } else throw new Falla('No encontrado.', 404);
+    return json(this.panel());
+  }
+}
