@@ -82,3 +82,14 @@ node pruebas/pantallas.mjs    # recorrido en navegador (necesita Playwright)
 ```
 
 El código QR usa [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (licencia MIT).
+
+## Portada, combos, orden, precios, reportes y cocina
+
+- **Portada:** en Ajustes, hasta 5 fotos o promos con título, texto y fecha de término.
+- **Combos:** en Carta, «Agregar combo». Si falta uno de sus productos, el combo queda sin stock solo.
+- **Ordenar:** en Carta, «Ordenar» mueve productos y categorías.
+- **Cambiar precios:** sube o baja toda la carta o una categoría, en porcentaje o en pesos, con vista previa. No cambia agregados ni tamaños.
+- **Reporte:** en Ventas, por semana, mes o fechas, con descarga para Excel (CSV).
+- **Clave de cocina:** en Ajustes. Ve los pedidos y marca stock; no ve precios ni ventas, no rechaza pedidos ni cambia la carta.
+
+Pruebas de estas funciones: `node pruebas/extras.mjs`.
