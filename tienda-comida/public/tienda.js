@@ -1,4 +1,4 @@
-import { $, esc, money, api, enVivo, hora, ESTADOS, PAGOS, TEMAS, ETIQUETAS, ponerTema, conCapas, mini, gigante, flotantes, colores, tinta } from './comun.js';
+import { $, esc, money, api, enVivo, hora, ESTADOS, PAGOS, TEMAS, ETIQUETAS, ponerTema, conCapas, mini, gigante, flotantes, colores, tinta, urlFoto } from './comun.js';
 
 const leer = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const anotar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
@@ -21,7 +21,14 @@ const cambioCarro = () => { anotar('carro', carro); clave = ''; anotar('clave', 
 const nuevaClave = () => crypto.randomUUID?.() || [...crypto.getRandomValues(new Uint8Array(16))].map(v => v.toString(16).padStart(2, '0')).join('');
 
 /* ---- carta ---- */
+/** Fotos y promos que sube el local. */
+function pintarPortadas() {
+  const L = M.tienda.portadas || [];
+  $('portadas').hidden = !L.length;
+  $('portadas').innerHTML = L.map(x => `<article class="pt${x.foto ? '' : ' sola'}">${x.foto ? `<img src="${urlFoto(x.foto)}" alt="${esc(x.titulo || 'Foto de ' + M.tienda.nombre)}">` : ''}${x.titulo || x.texto ? `<div>${x.titulo ? `<strong>${esc(x.titulo)}</strong>` : ''}${x.texto ? `<span>${esc(x.texto)}</span>` : ''}</div>` : ''}</article>`).join('');
+}
 function pintar() {
+  pintarPortadas();
   const t = M.tienda, S = document.documentElement.style;
   document.title = t.nombre; $('nom').textContent = t.nombre;
   const T = ponerTema(t.tema), c = t.color || T.c;
@@ -130,7 +137,7 @@ function verProducto(id, i = -1) {
   const O = p.opciones.lista; editando = i;
   el = i >= 0 ? structuredClone(carro[i]) : { id, n: 1, extras: [], nota: '' };
   if (O.length && !opDe(el)) el.op = O[0].nombre; if (!O.length) delete el.op;
-  vista = ''; mostrar('producto', `${cab(esc(p.nombre))}<div class="foto" style="--x:${colores(p)[0]}">${mini(p)}</div><p>${esc(p.desc)}</p><p class="eqs">${etiquetas(p)}</p>${O.length ? `<h3>${esc(p.opciones.titulo)}</h3>${O.map(o => `<label class="op"><input type="radio" name="op" value="${esc(o.nombre)}"${o.nombre === el.op ? ' checked' : ''}><span>${esc(o.nombre)}</span><b>${money(p.precio + o.precio)}</b></label>`).join('')}` : ''}${p.extras.length ? `<h3>Agrégale algo</h3>${p.extras.map((e, k) => `<label class="op"><input type="checkbox" data-ex="${k}"${el.extras.includes(e.nombre) ? ' checked' : ''}><span>${esc(e.nombre)}</span><b>+ ${money(e.precio)}</b></label>`).join('')}` : ''}<h3>¿Alguna indicación?</h3><label class="cp"><input id="pnota" maxlength="140" placeholder="Ej.: sin cebolla" aria-label="Indicaciones" value="${esc(el.nota)}"></label><div class="fin"><span class="cant"><button class="gh" data-a="n-" aria-label="Quitar uno">−</button><b id="pn">1</b><button class="gh" data-a="n+" aria-label="Agregar uno">+</button></span><button class="ppal" data-a="agregar" id="pb"></button></div>`);
+  vista = ''; mostrar('producto', `${cab(esc(p.nombre))}<div class="foto" style="--x:${colores(p)[0]}">${mini(p)}</div><p>${esc(p.desc)}</p><p class="eqs">${etiquetas(p)}</p>${p.combo?.length ? `<h3>Incluye</h3><ul>${p.combo.map(x => `<li>${x.n} × ${esc(prod(x.id)?.nombre || '')}</li>`).join('')}</ul>` : ''}${O.length ? `<h3>${esc(p.opciones.titulo)}</h3>${O.map(o => `<label class="op"><input type="radio" name="op" value="${esc(o.nombre)}"${o.nombre === el.op ? ' checked' : ''}><span>${esc(o.nombre)}</span><b>${money(p.precio + o.precio)}</b></label>`).join('')}` : ''}${p.extras.length ? `<h3>Agrégale algo</h3>${p.extras.map((e, k) => `<label class="op"><input type="checkbox" data-ex="${k}"${el.extras.includes(e.nombre) ? ' checked' : ''}><span>${esc(e.nombre)}</span><b>+ ${money(e.precio)}</b></label>`).join('')}` : ''}<h3>¿Alguna indicación?</h3><label class="cp"><input id="pnota" maxlength="140" placeholder="Ej.: sin cebolla" aria-label="Indicaciones" value="${esc(el.nota)}"></label><div class="fin"><span class="cant"><button class="gh" data-a="n-" aria-label="Quitar uno">−</button><b id="pn">1</b><button class="gh" data-a="n+" aria-label="Agregar uno">+</button></span><button class="ppal" data-a="agregar" id="pb"></button></div>`);
   precioHoja();
 }
 const precioHoja = () => { $('pn').textContent = el.n; $('pb').textContent = `${editando >= 0 ? 'Guardar' : 'Agregar'} ${money(precio(el) * el.n)}`; };
@@ -224,7 +231,7 @@ function seguir(id) {
 function verPedido(id) {
   viendo = id;
   const o = P[id], t = M.tienda, F = ['nuevo', 'preparando', 'listo', ...(o.tipo === 'delivery' ? ['camino'] : []), 'entregado'], i = F.indexOf(o.estado);
-  const lineas = o.items.map(x => `<div class="sm"><span>${x.n} × ${esc(x.nombre)}${x.extras.length ? ` <small>(${esc(x.extras.join(', '))})</small>` : ''}</span><span>${money(x.precio * x.n)}</span></div>`).join('');
+  const lineas = o.items.map(x => `<div class="sm"><span>${x.n} × ${esc(x.nombre)}${x.incluye ? ` <small>(${esc(x.incluye.join(', '))})</small>` : ''}${x.extras.length ? ` <small>(${esc(x.extras.join(', '))})</small>` : ''}</span><span>${money(x.precio * x.n)}</span></div>`).join('');
   const wa = t.whatsapp && o.estado !== 'pago' && `https://wa.me/${t.whatsapp}?text=${encodeURIComponent(textoWa(o))}`;
   mostrar('pedido', cab(`Pedido ${o.num}`) + (o.estado === 'pago' ? `<p class="nt">Falta el pago. Apenas se confirme, el local empieza a prepararlo.</p><a class="bt" href="${esc(o.link || '')}">Pagar ${money(o.total)}</a><button class="gh" style="width:100%;margin-top:8px" data-a="verificar" data-id="${id}">Ya pagué</button>`
     : o.estado === 'rechazado' ? `<p class="er">El local no pudo tomar tu pedido.${o.motivo ? ' ' + esc(o.motivo) : ''}${o.pagado ? ' Te contactarán para devolver tu pago.' : ''}</p>`

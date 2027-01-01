@@ -1,9 +1,7 @@
 // Reglas puras (sin base de datos): se usan en el servidor y en las pruebas.
-export class Falla extends Error {
-  constructor(msg, codigo = 400, extra = {}) { super(msg); this.codigo = codigo; this.extra = extra; }
-}
+import { Falla, entero, nuevosPrecios } from '../public/precios.js';
+export { Falla, entero, nuevosPrecios };
 export const texto = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
-export const entero = (v, min, max) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : min; };
 
 export function ahoraChile(t = Date.now()) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(t).map(x => [x.type, x.value]));
@@ -47,6 +45,10 @@ export function buscarCupon(codigo, c, subtotal, t = Date.now()) {
   return k;
 }
 
+/** Un combo se puede vender solo si están disponibles todos sus productos. */
+export const disponible = (p, productos) => p.on && (p.combo || []).every(x => productos.find(z => z.id === x.id)?.on);
+const incluye = (p, productos) => p.combo.map(x => `${x.n} × ${productos.find(z => z.id === x.id).nombre}`);
+
 /** Arma el pedido con los precios del servidor. Nunca confía en los precios que manda el cliente. */
 export function armarPedido(b, c, productos, conPagoOnline, t = Date.now()) {
   const loc = estadoLocal(c, t);
@@ -59,7 +61,7 @@ export function armarPedido(b, c, productos, conPagoOnline, t = Date.now()) {
   const agotados = [], items = [];
   for (const x of b.items) {
     const p = productos.find(z => z.id === x?.id);
-    if (!p || !p.on) { agotados.push(String(x?.id)); continue; }
+    if (!p || !disponible(p, productos)) { agotados.push(String(x?.id)); continue; }
     const extras = [...new Set(Array.isArray(x.extras) ? x.extras : [])].map(n => {
       const e = p.extras.find(z => z.nombre === n);
       if (!e) throw new Falla(`Cambió una opción de ${p.nombre}. Vuelve a agregarlo.`, 409, { cambio: true });
@@ -73,7 +75,7 @@ export function armarPedido(b, c, productos, conPagoOnline, t = Date.now()) {
     }
     const n = Number(x.n);
     if (!Number.isInteger(n) || n < 1 || n > 30) throw new Falla('Revisa las cantidades.');
-    items.push({ id: p.id, nombre: p.nombre, n, precio: p.precio + extras.reduce((a, e) => a + e.precio, 0), extras: extras.map(e => e.nombre), nota: texto(x.nota, 140) });
+    items.push({ id: p.id, nombre: p.nombre, n, precio: p.precio + extras.reduce((a, e) => a + e.precio, 0), extras: extras.map(e => e.nombre), nota: texto(x.nota, 140), ...(p.combo?.length ? { incluye: incluye(p, productos) } : {}) });
   }
   if (agotados.length) throw new Falla('Se acabó un producto de tu pedido.', 409, { agotados });
 
@@ -117,12 +119,22 @@ export function limpiarProducto(b, id, foto) {
   };
   const L = (Array.isArray(b.opciones?.lista) ? b.opciones.lista : []).slice(0, 12).map(e => ({ nombre: texto(e?.nombre, 40), precio: entero(e?.precio, 0, 999999) })).filter((e, i, a) => e.nombre && a.findIndex(z => z.nombre === e.nombre) === i);
   p.opciones = { titulo: L.length ? texto(b.opciones.titulo, 30) || 'Elige una opción' : '', lista: L };
+  p.combo = (Array.isArray(b.combo) ? b.combo : []).slice(0, 8).map(x => ({ id: texto(x?.id, 20), n: entero(x?.n, 1, 20) })).filter((x, i, a) => x.id && x.id !== id && a.findIndex(z => z.id === x.id) === i);
   if (p.antes && p.antes <= p.precio) throw new Falla('El precio de antes debe ser mayor que el precio actual.');
   if (!p.nombre) throw new Falla('Escribe el nombre del producto.');
   if (!p.precio) throw new Falla('Escribe el precio.');
   return p;
 }
 
+const porCategoria = ps => [...new Set(ps.map(p => p.cat))].map(c => [c, ps.filter(p => p.cat === c)]);
+/** Sube o baja un producto dentro de su categoría, o una categoría completa. Devuelve la lista renumerada. */
+export function reordenar(productos, { id, cat, dir }) {
+  const G = porCategoria(productos), d = dir < 0 ? -1 : 1;
+  const L = id ? G.find(g => g[1].some(p => p.id === id))?.[1] : G, i = L ? L.findIndex(x => id ? x.id === id : x[0] === cat) : -1;
+  if (i < 0) throw new Falla('Eso ya no está en la carta.', 404);
+  if (L[i + d]) [L[i], L[i + d]] = [L[i + d], L[i]];
+  return G.flatMap(g => g[1]).map((p, k) => ({ ...p, orden: k + 1 }));
+}
 export function limpiarConfig(b, v) {
   const h = s => /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
   const c = {
@@ -132,6 +144,7 @@ export function limpiarConfig(b, v) {
     cupones: (Array.isArray(b.cupones) ? b.cupones : []).slice(0, 40).map(k => ({ codigo: codigoCupon(k?.codigo), tipo: k?.tipo === 'monto' ? 'monto' : 'pct', valor: entero(k?.valor, 0, k?.tipo === 'monto' ? 999999 : 100), minimo: entero(k?.minimo, 0, 9999999), hasta: /^\d{4}-\d\d-\d\d$/.test(k?.hasta) ? k.hasta : '', unico: !!k?.unico, on: k?.on !== false })).filter(k => k.codigo),
     zonas: (Array.isArray(b.zonas) ? b.zonas : []).slice(0, 40).map((z, i) => ({ id: /^[a-z0-9]{1,12}$/.test(z?.id) ? z.id : 'z' + Date.now().toString(36) + i, nombre: texto(z?.nombre, 50), costo: entero(z?.costo, 0, 99999) })).filter(z => z.nombre),
     efectivo: !!b.efectivo, tarjeta: !!b.tarjeta, transferencia: !!b.transferencia, datosTransferencia: String(b.datosTransferencia ?? '').slice(0, 400),
+    portadas: (Array.isArray(b.portadas) ? b.portadas : v.portadas || []).slice(0, 5).map(x => ({ foto: /^[a-z0-9]{16}$/.test(x?.foto) ? x.foto : '', titulo: texto(x?.titulo, 40), texto: texto(x?.texto, 90), hasta: /^\d{4}-\d\d-\d\d$/.test(x?.hasta) ? x.hasta : '' })).filter(x => x.foto || x.titulo),
     horario: v.horario.map((x, i) => { const n = b.horario?.[i]; return n && h(n.de) && h(n.a) ? { on: !!n.on, de: n.de, a: n.a } : x; }),
   };
   if (b.whatsapp && !c.whatsapp) throw new Falla('El WhatsApp debe ser un celular chileno de 9 dígitos.');

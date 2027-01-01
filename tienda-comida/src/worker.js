@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { CONFIG, PRODUCTOS } from './inicial.js';
 import { claseGoogle, hayApple, hayGoogle, linkGoogle, paseApple, puntosGoogle } from './wallet.js';
-import { Falla, ahoraChile, buscarCupon, armarPedido, estadoLocal, limpiarConfig, limpiarProducto, texto } from './reglas.js';
+import { Falla, ahoraChile, buscarCupon, armarPedido, disponible, estadoLocal, limpiarConfig, limpiarProducto, nuevosPrecios, reordenar, texto } from './reglas.js';
 
 const json = (d, status = 200, h = {}) => new Response(JSON.stringify(d), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...h } });
 const azar = n => { const L = 'abcdefghijkmnpqrstuvwxyz23456789'; return [...crypto.getRandomValues(new Uint8Array(n))].map(v => L[v % 32]).join(''); };
@@ -67,9 +67,13 @@ export class Tienda extends DurableObject {
     this.sql.exec('INSERT INTO usos VALUES(?,?)', quien, Date.now());
   }
 
-  async conSesion(req) {
-    const m = /(?:^|;\s*)sesion=(\d+)\.([0-9a-f]{64})/.exec(req.headers.get('cookie') || '');
-    return !!(m && this.env.CLAVE_PANEL && +m[1] > Date.now() && iguales(m[2], await firmar(this.env.CLAVE_PANEL, 'sesion.' + m[1])));
+  get cocina() { return this.fila("SELECT v FROM config WHERE k='cocina'")?.v || ''; }
+  firma(rol, vence) { return firmar(this.env.CLAVE_PANEL, `sesion.${rol}.${vence}${rol === 'c' ? '.' + this.cocina : ''}`); }
+  /** 'd' dueño, 'c' cocina o '' sin sesión. Al cambiar la clave de cocina, sus sesiones dejan de servir. */
+  async rol(req) {
+    const m = /(?:^|;\s*)sesion=([dc])\.(\d+)\.([0-9a-f]{64})/.exec(req.headers.get('cookie') || '');
+    if (!m || !this.env.CLAVE_PANEL || +m[2] <= Date.now() || (m[1] === 'c' && !this.cocina)) return '';
+    return iguales(m[3], await this.firma(m[1], +m[2])) ? m[1] : '';
   }
 
   async fetch(req) {
@@ -137,24 +141,34 @@ export class Tienda extends DurableObject {
       if (!this.env.CLAVE_PANEL) throw new Falla('Falta crear el secreto CLAVE_PANEL en Cloudflare.', 503);
       const b = await cuerpo(), k = 'comparar';
       this.frenar('entrar:' + ip, 8, 10, 'Demasiados intentos. Espera 10 minutos.');
-      if (!iguales(await firmar(k, String(b.clave ?? '')), await firmar(k, this.env.CLAVE_PANEL))) throw new Falla('Clave incorrecta.', 401);
+      const h = await firmar(k, String(b.clave ?? ''));
+      const rol = iguales(h, await firmar(k, this.env.CLAVE_PANEL)) ? 'd' : this.cocina && iguales(await firmar(this.env.CLAVE_PANEL, 'cocina.' + String(b.clave ?? '')), this.cocina) ? 'c' : '';
+      if (!rol) throw new Falla('Clave incorrecta.', 401);
       this.sql.exec('DELETE FROM usos WHERE quien=?', 'entrar:' + ip);
       const v = Date.now() + SESION;
-      return json({ ok: true }, 200, { 'set-cookie': this.cookie(`${v}.${await firmar(this.env.CLAVE_PANEL, 'sesion.' + v)}`, SESION / 1000, url) });
+      return json({ ok: true }, 200, { 'set-cookie': this.cookie(`${rol}.${v}.${await this.firma(rol, v)}`, SESION / 1000, url) });
     }
     if (a === 'salir' && post) return json({ ok: true }, 200, { 'set-cookie': this.cookie('', 0, url) });
     if (a === 'panel') {
-      if (!await this.conSesion(req)) throw new Falla('Entra con tu clave.', 401);
-      if (!post) return json(this.panel());
-      return this.cambiar(id, id === 'foto' ? req : await cuerpo(), url.origin);
+      const rol = await this.rol(req);
+      if (!rol) throw new Falla('Entra con tu clave.', 401);
+      const dueno = () => { if (rol !== 'd') throw new Falla('Eso lo puede hacer solo el dueño.', 403); };
+      if (!post) { if (id === 'reporte') { dueno(); return this.reporte(url.searchParams); } return json(this.panelDe(rol)); }
+      const b = id === 'foto' ? req : await cuerpo();
+      // la cocina solo avanza pedidos, avisa demoras y marca stock
+      if (!['estado', 'demora', 'stock'].includes(id) || (id === 'estado' && b.estado === 'rechazado')) dueno();
+      if (id === 'clave') return this.claveCocina(b);
+      const r = await this.cambiar(id, b, url.origin);
+      return rol === 'd' ? r : json(this.panelDe(rol));
     }
     throw new Falla('No encontrado.', 404);
   }
   cookie(v, seg, url) { return `sesion=${v}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${seg}${url.protocol === 'https:' ? '; Secure' : ''}`; }
 
   menu() {
-    const { cupones, ...c } = this.config;
-    return { tienda: c, wallet: { google: hayGoogle(this.env) && !!c.logo, apple: hayApple(this.env) && !!c.logo }, ...this.resumen(), local: estadoLocal(c), ahora: ahoraChile(), online: !!this.env.MP_TOKEN, productos: this.productos };
+    const { cupones, ...c } = this.config, hoy = ahoraChile().fecha;
+    c.portadas = (c.portadas || []).filter(x => !x.hasta || x.hasta >= hoy);
+    return { tienda: c, wallet: { google: hayGoogle(this.env) && !!c.logo, apple: hayApple(this.env) && !!c.logo }, ...this.resumen(), local: estadoLocal(c), ahora: ahoraChile(), online: !!this.env.MP_TOKEN, productos: this.productos.map((p, _, L) => ({ ...p, on: disponible(p, L) })) };
   }
   /** Lo más pedido del último mes y la nota promedio, con pedidos reales. Se recalcula cada 5 minutos. */
   resumen() {
@@ -194,7 +208,7 @@ export class Tienda extends DurableObject {
     if (req.headers.get('upgrade') !== 'websocket') throw new Falla('Se esperaba websocket.', 426);
     if (req.headers.get('origin') !== url.origin) throw new Falla('Origen no permitido.', 403);
     const c = url.searchParams.get('canal') || 'menu', canales = ['menu'];
-    if (c === 'panel') { if (!await this.conSesion(req)) throw new Falla('Entra con tu clave.', 401); canales.push('panel'); }
+    if (c === 'panel') { if (!await this.rol(req)) throw new Falla('Entra con tu clave.', 401); canales.push('panel'); }
     else for (const i of c.split(',').slice(0, 8)) if (/^t-[a-z0-9]{20}$/.test(i)) canales.push('tarjeta:' + i.slice(2)); else if (/^[a-z0-9]{20}$/.test(i)) canales.push('pedido:' + i);
     const [cli, srv] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(srv, canales);
@@ -276,7 +290,32 @@ export class Tienda extends DurableObject {
     const c = this.config, usos = Object.fromEntries(this.sql.exec("SELECT json_extract(v,'$.cupon') k, count(*) n FROM pedidos WHERE estado NOT IN ('pago','rechazado') AND json_extract(v,'$.cupon') IS NOT NULL GROUP BY k").toArray().map(r => [r.k, r.n]));
     const opiniones = this.sql.exec("SELECT * FROM pedidos WHERE json_extract(v,'$.estrellas') IS NOT NULL ORDER BY t DESC LIMIT 30").toArray().map(r => { const o = this.leer(r); return { num: o.num, t: o.t, nombre: o.nombre, estrellas: o.estrellas, opinion: o.opinion }; });
     const tarjetas = this.fila('SELECT count(*) n, coalesce(sum(total),0) puntos, coalesce(sum(premios),0) premios FROM tarjetas');
-    return { ...this.menu(), tienda: c, tarjetas, conectado: { google: hayGoogle(this.env), apple: hayApple(this.env) }, usos, opiniones, hoy, pedidos: lista, dias };
+    return { ...this.menu(), productos: this.productos, rol: 'd', cocina: !!this.cocina, tienda: c, tarjetas, conectado: { google: hayGoogle(this.env), apple: hayApple(this.env) }, usos, opiniones, hoy, pedidos: lista, dias };
+  }
+  /** La cocina ve qué preparar y a quién entregar, sin precios ni ventas. */
+  panelDe(rol) {
+    const P = this.panel();
+    if (rol === 'd') return P;
+    const pedidos = P.pedidos.filter(o => ['nuevo', 'preparando', 'listo', 'camino'].includes(o.estado)).map(({ total, subtotal, envio, propina, descuento, cupon, premio, costo, vuelto, pago, pagado, boleta, boletaRef, tarjeta, cuenta, link, estrellas, opinion, items, ...o }) => ({ ...o, items: items.map(({ precio, ...x }) => x) }));
+    const { nombre, tema, color, pausada } = P.tienda, tienda = { nombre, tema, color, pausada };
+    return { rol, hoy: P.hoy, local: P.local, tienda, pedidos, productos: P.productos.map(({ precio, antes, extras, opciones, ...p }) => p) };
+  }
+  async claveCocina(b) {
+    const k = String(b.clave ?? '');
+    if (!k) this.sql.exec("DELETE FROM config WHERE k='cocina'");
+    else {
+      if (k.length < 6 || k.length > 60) throw new Falla('La clave de cocina necesita al menos 6 letras o números.');
+      if (k === this.env.CLAVE_PANEL) throw new Falla('Usa una clave distinta de la tuya.');
+      this.sql.exec("INSERT INTO config VALUES('cocina',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", await firmar(this.env.CLAVE_PANEL, 'cocina.' + k));
+    }
+    return json(this.panel());
+  }
+  /** Ventas entre dos fechas, pedido por pedido, para verlas o bajarlas a Excel. */
+  reporte(q) {
+    const f = k => /^\d{4}-\d\d-\d\d$/.test(q.get(k)) ? q.get(k) : '', desde = f('desde'), hasta = f('hasta');
+    if (!desde || !hasta || desde > hasta) throw new Falla('Revisa las fechas.');
+    const L = this.sql.exec("SELECT * FROM pedidos WHERE dia BETWEEN ? AND ? AND estado NOT IN ('pago','rechazado') ORDER BY t LIMIT 5001", desde, hasta).toArray();
+    return json({ desde, hasta, cortado: L.length > 5000, pedidos: L.slice(0, 5000).map(r => { const o = this.leer(r); return { num: o.num, dia: r.dia, t: o.t, tipo: o.tipo, nombre: o.nombre, pago: o.pago, pagado: o.pagado, total: o.total, propina: o.propina || 0, envio: o.envio || 0, descuento: o.descuento || 0, items: o.items.map(x => ({ nombre: x.nombre, n: x.n, precio: x.precio })) }; }) });
   }
   async cambiar(que, b, origen) {
     if (que === 'estado') {
@@ -314,13 +353,26 @@ export class Tienda extends DurableObject {
       if (!v && ps.length >= 300) throw new Falla('Llegaste al máximo de 300 productos.');
       const foto = /^ej-p[0-8]$/.test(b.foto) ? b.foto : /^[a-z0-9]{16}$/.test(b.foto) && this.fila('SELECT id FROM fotos WHERE id=?', b.foto) ? b.foto : '';
       const p = limpiarProducto({ ...b, orden: v ? v.orden : Math.max(0, ...ps.map(z => z.orden)) + 1 }, v ? v.id : azar(10), foto);
+      if (p.combo.length) {
+        const partes = p.combo.map(x => ps.find(z => z.id === x.id));
+        if (partes.some(z => !z || z.combo?.length)) throw new Falla('Un combo lleva productos de la carta, no otros combos.');
+        if (ps.some(z => z.combo?.some(x => x.id === p.id))) throw new Falla('Este producto está dentro de un combo.');
+        if (!p.desc) p.desc = texto(partes.map((z, i) => (p.combo[i].n > 1 ? p.combo[i].n + ' × ' : '') + z.nombre).join(' + '), 110);
+      }
       if (p.destacado) for (const z of ps) if (z.destacado && z.id !== p.id) this.sql.exec('UPDATE productos SET v=? WHERE id=?', JSON.stringify({ ...z, destacado: false }), z.id);
       this.sql.exec('INSERT INTO productos VALUES(?,?) ON CONFLICT(id) DO UPDATE SET v=excluded.v', p.id, JSON.stringify(p));
       if (v?.foto && v.foto !== foto) this.sql.exec('DELETE FROM fotos WHERE id=?', v.foto);
       this.avisar('menu');
     } else if (que === 'borrar') {
-      const p = this.productos.find(z => z.id === b.id);
+      const p = this.productos.find(z => z.id === b.id), en = this.productos.find(z => z.combo?.some(x => x.id === b.id));
+      if (en) throw new Falla(`Primero quítalo del combo ${en.nombre}.`, 400);
       if (p) { this.sql.exec('DELETE FROM productos WHERE id=?', p.id); if (p.foto) this.sql.exec('DELETE FROM fotos WHERE id=?', p.foto); }
+      this.avisar('menu');
+    } else if (que === 'orden') {
+      for (const p of reordenar(this.productos, b)) this.sql.exec('UPDATE productos SET v=? WHERE id=?', JSON.stringify(p), p.id);
+      this.avisar('menu');
+    } else if (que === 'precios') {
+      for (const p of nuevosPrecios(this.productos, b)) this.sql.exec('UPDATE productos SET v=? WHERE id=?', JSON.stringify(p), p.id);
       this.avisar('menu');
     } else if (que === 'foto') {
       const d = new Uint8Array(await b.arrayBuffer()), c = (...v) => v.every((x, i) => d[i] === x);
@@ -331,7 +383,9 @@ export class Tienda extends DurableObject {
       this.sql.exec('INSERT INTO fotos VALUES(?,?,?)', id, tipo, d);
       return json({ id });
     } else if (que === 'config') {
-      this.sql.exec("UPDATE config SET v=? WHERE k='tienda'", JSON.stringify(limpiarConfig(b, this.config)));
+      const antes = this.config, nueva = limpiarConfig(b, antes), sigue = new Set((nueva.portadas || []).map(x => x.foto));
+      this.sql.exec("UPDATE config SET v=? WHERE k='tienda'", JSON.stringify(nueva));
+      for (const x of antes.portadas || []) if (x.foto && !sigue.has(x.foto)) this.sql.exec('DELETE FROM fotos WHERE id=?', x.foto);
       this.avisar('menu');
       const c = this.config; if (c.puntos && c.logo && hayGoogle(this.env)) this.ctx.waitUntil(claseGoogle(this.env, c, this.color(c)[0], origen).catch(e => console.error(e.message)));
     } else throw new Falla('No encontrado.', 404);
