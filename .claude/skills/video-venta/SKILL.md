@@ -40,7 +40,8 @@ description: Hacer un video vertical profesional para vender algo (tienda, produ
 ## Voz
 - Lo que quiere el usuario: voz chilena y real. Opción: `edge-tts`, voces `es-CL-CatalinaNeural` y
   `es-CL-LorenzoNeural` (requiere permitir `speech.platform.bing.com`; es un servicio no oficial, sin garantía,
-  y el texto del guion se envía a Microsoft). Aún no probadas: actualizar cuando se escuchen.
+  y el texto del guion se envía a Microsoft). Probadas en enero 2027: funcionan.
+  Si hay proxy, pasar su certificado y `proxy=` a `edge-tts`; usar `rate="+6%"`.
 - La que más gustó hasta ahora: Piper `es_AR-daniela-high` ("se siente muy real"; es argentina).
 - Reserva: Piper `es_MX-claude-high`. Modelos Piper: descargas `tts-models` de k2-fsa/sherpa-onnx en GitHub,
   `pip install piper-tts`.
