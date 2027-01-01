@@ -96,6 +96,20 @@ export const DIBUJOS = Object.entries(ART).map(([k, v]) => [k, v[0]]);
 const luz = c => { const v = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255).map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
 export const tinta = c => luz(c) > .25 ? '#1c0f0a' : '#fff';
 export const flotantes = p => p.foto ? [] : (LK[p.dibujo] || LK.clasica)[2].map(f => `<svg viewBox="-22 -22 44 44">${FL[f]}</svg>`);
-export const colores = p => p.color ? [p.color, tinta(p.color)] : (LK[p.dibujo] || LK.clasica);
-export const mini = p => p.foto ? `<img src="/api/foto/${esc(p.foto)}" alt="" loading="lazy">` : dibujo(p.dibujo);
-export const gigante = p => p.foto ? `<img src="/api/foto/${esc(p.foto)}" alt="">` : grande(p.dibujo);
+/* Cada tema: c botones, bg página, sf tarjetas, ink texto, mut texto suave, ln bordes, ac etiquetas, h fondos de los productos [fondo, texto] */
+export const TEMAS = {
+  brasa: { nombre: 'Brasa', c: '#c2251a', bg: '#fff6ea', sf: '#ffffff', ink: '#23100a', mut: '#6b5248', ln: '#ecdccb', ac: '#ffc531', h: [['#c2251a', '#ffe9c4'], ['#ffc22e', '#3a1206'], ['#3b1410', '#ffcf5a'], ['#1f6b5c', '#fff0c9'], ['#f0742b', '#2a0d04']] },
+  noche: { nombre: 'Noche', c: '#ff8a1f', bg: '#14110f', sf: '#221d1a', ink: '#fbf3ea', mut: '#c9bab0', ln: '#40362f', ac: '#ffd23f', h: [['#2a211c', '#ff9b3d'], ['#ff8a1f', '#1a0f07'], ['#7a1f12', '#ffe2c4'], ['#ffd23f', '#1a0f07']] },
+  huerta: { nombre: 'Huerta', c: '#1f5c38', bg: '#f6f8ec', sf: '#ffffff', ink: '#12261a', mut: '#4c6152', ln: '#d9e2c8', ac: '#ffd02e', h: [['#1f5c38', '#ffe04a'], ['#ffd02e', '#173f27'], ['#cfe39a', '#173f27'], ['#0f3a2a', '#d7f08a']] },
+  mar: { nombre: 'Mar', c: '#0b4f8a', bg: '#f1f8fb', sf: '#ffffff', ink: '#0c2236', mut: '#47606f', ln: '#cfe2ec', ac: '#ff9a7d', h: [['#0b4f8a', '#d8f1ff'], ['#ff8a6b', '#10243a'], ['#a9dcee', '#0b3558'], ['#0a2f4f', '#ffd9a0']] },
+  dulce: { nombre: 'Dulce', c: '#b81f5c', bg: '#fff4f6', sf: '#ffffff', ink: '#35101f', mut: '#70495a', ln: '#f3d3dd', ac: '#ffd36e', h: [['#f7a8c4', '#5c0b2d'], ['#b81f5c', '#ffe9d2'], ['#ffd36e', '#5c1030'], ['#6a1b4d', '#ffd1e0']] },
+  cafe: { nombre: 'Café', c: '#7a3f1d', bg: '#faf4ea', sf: '#ffffff', ink: '#2b170c', mut: '#685243', ln: '#e6d8c4', ac: '#eebd76', h: [['#4a2615', '#f6dfb8'], ['#eebd76', '#3a1c0d'], ['#7a3f1d', '#ffeccd'], ['#dcc8aa', '#3a1c0d']] },
+};
+let tema = TEMAS.brasa;
+export const ponerTema = k => tema = TEMAS[k] || TEMAS.brasa;
+export const colores = p => p.color ? [p.color, tinta(p.color)] : tema.h[(p.orden || 0) % tema.h.length];
+export const ETIQUETAS = { nuevo: 'Nuevo', picante: 'Picante', vegetariano: 'Vegetariano', vegano: 'Vegano', singluten: 'Sin gluten' };
+export const urlFoto = f => f.startsWith('ej-') ? `/ejemplo/${esc(f.slice(3))}.webp` : `/api/foto/${esc(f)}`; // ej- = fotos de ejemplo
+export const mini = p => p.foto ? `<img src="${urlFoto(p.foto)}" alt="" loading="lazy">` : dibujo(p.dibujo);
+export const conCapas = p => !!CAPAS[p.dibujo] && (!p.foto || p.foto.startsWith('ej-'));
+export const gigante = (p, dib) => p.foto && !dib ? `<img src="${urlFoto(p.foto)}" alt="">` : grande(p.dibujo);

@@ -22,10 +22,23 @@ En <https://www.mercadopago.cl/developers> crea una aplicación, copia el **Acce
 
 **Nunca escribas la clave ni el token en este repositorio.** Es público.
 
+## Para vender más
+
+Todo se maneja desde el panel:
+
+- **Colores** (Ajustes): seis combinaciones listas, una oscura. Se aplican al instante.
+- **Cupones** (Ajustes): porcentaje o pesos, con mínimo, vencimiento y límite de una vez por celular.
+- **Envío gratis desde** un monto, **propina** opcional y **ofertas** con el precio de antes.
+- **Tamaños, agregados y etiquetas** (vegetariano, picante y otras) en cada producto.
+- **Lo más pedido** y la **nota** de los clientes salen de pedidos reales. La nota aparece con 5 opiniones o más.
+- Al compartir el link por WhatsApp se ve el nombre y la foto del producto destacado.
+
+Los productos, precios y fotos de inicio son de ejemplo (fotos de [Unsplash](https://unsplash.com/license)). Cámbialos por los de tu comida antes de abrir.
+
 ## Uso diario
 
 - Deja `/panel` abierto en un celular, tablet o computador, y toca la franja amarilla si aparece: activa el sonido.
-- Aceptar → Listo → Entregado. El cliente ve cada paso en su celular.
+- Aceptar → Listo → Entregado. El cliente ve cada paso y la hora estimada en su celular. Si vas atrasado, toca **+10 min**.
 - **Carta y stock**: apaga lo que se acabe. Al cliente se le ofrece algo parecido.
 - **Ajustes → Imprimir los QR de las mesas**. Imprímelos desde la dirección definitiva.
 

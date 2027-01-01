@@ -3,14 +3,16 @@
 <title>Pide aquí</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Pide para retirar, para delivery o desde tu mesa.">
-<link rel="icon" href="data:,">
+<link rel="icon" id="icono" href="data:,">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=Figtree:wght@400;600;800&display=swap">
 <link rel="stylesheet" href="tienda.css">
 </head><body>
-<header id="cab"><h1 id="nom"></h1><button id="mis" class="gh" hidden>Mis pedidos</button></header>
+<header id="cab"><div><h1 id="nom"></h1><p id="est"></p></div><button id="mis" class="gh" hidden>Mis pedidos</button></header>
 <p id="aviso" role="status" hidden></p>
 <section id="hero" aria-label="Destacados" hidden><div id="palabra" aria-hidden="true"></div><div id="plato"></div><div id="info"></div><div id="flechas"></div></section>
-<nav id="cats" aria-label="Categorías"></nav>
+<ul id="datos" aria-label="Entrega y costos"></ul>
+<div id="otra"></div>
+<div id="nav"><nav id="cats" aria-label="Categorías"></nav><input id="busca" type="search" placeholder="Buscar en la carta" aria-label="Buscar en la carta" autocomplete="off"></div>
 <main id="lista"><p class="carga">Cargando la carta…</p></main>
 <footer id="pie"></footer>
 <button id="barra" hidden></button>
