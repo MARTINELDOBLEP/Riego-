@@ -188,7 +188,7 @@ export class Tienda extends DurableObject {
     if (!hayApple(this.env) || !i) throw new Falla('Apple Wallet no está conectado.', 503);
     return new Response(paseApple(this.env, k, c, ...this.color(c), url.origin, new Uint8Array(i.datos)), { headers: { 'content-type': 'application/vnd.apple.pkpass', 'content-disposition': 'attachment; filename="puntos.pkpass"', 'cache-control': 'no-store', 'last-modified': new Date().toUTCString() } });
   }
-  publico(o) { const { clave, mp, ...v } = o; return v; }
+  publico(o) { const { clave, mp, boletaRef, ...v } = o; return v; }
 
   async conectar(req, url) {
     if (req.headers.get('upgrade') !== 'websocket') throw new Falla('Se esperaba websocket.', 426);
@@ -271,7 +271,7 @@ export class Tienda extends DurableObject {
   /* ---- panel ---- */
   panel() {
     const hoy = ahoraChile().fecha;
-    const lista = this.sql.exec("SELECT * FROM pedidos WHERE dia=? OR estado IN ('nuevo','preparando','listo','camino') ORDER BY t DESC LIMIT 600", hoy).toArray().map(r => ({ ...this.publico(this.leer(r)), dia: r.dia }));
+    const lista = this.sql.exec("SELECT * FROM pedidos WHERE dia=? OR estado IN ('nuevo','preparando','listo','camino') ORDER BY t DESC LIMIT 600", hoy).toArray().map(r => ({ ...this.publico(this.leer(r)), boletaRef: JSON.parse(r.v).boletaRef, dia: r.dia }));
     const dias = this.sql.exec("SELECT dia, sum(total - coalesce(json_extract(v,'$.propina'),0)) total, count(*) n FROM pedidos WHERE estado NOT IN ('pago','rechazado') GROUP BY dia ORDER BY dia DESC LIMIT 14").toArray();
     const c = this.config, usos = Object.fromEntries(this.sql.exec("SELECT json_extract(v,'$.cupon') k, count(*) n FROM pedidos WHERE estado NOT IN ('pago','rechazado') AND json_extract(v,'$.cupon') IS NOT NULL GROUP BY k").toArray().map(r => [r.k, r.n]));
     const opiniones = this.sql.exec("SELECT * FROM pedidos WHERE json_extract(v,'$.estrellas') IS NOT NULL ORDER BY t DESC LIMIT 30").toArray().map(r => { const o = this.leer(r); return { num: o.num, t: o.t, nombre: o.nombre, estrellas: o.estrellas, opinion: o.opinion }; });
@@ -302,6 +302,10 @@ export class Tienda extends DurableObject {
       if (!o) throw new Falla('Ese pedido no existe.', 404);
       if (o.pago === 'online') throw new Falla('Los pagos en línea los confirma Mercado Pago.');
       this.guardar({ ...o, pagado: !!b.pagado });
+    } else if (que === 'boleta') {
+      const o = this.pedido(String(b.id));
+      if (!o) throw new Falla('Ese pedido no existe.', 404);
+      this.guardar({ ...o, boleta: !!b.boleta, boletaRef: b.boleta ? texto(b.ref, 200) : '' });
     } else if (que === 'stock') {
       for (const id of [].concat(b.id).slice(0, 500)) { const p = this.productos.find(z => z.id === id); if (p) this.sql.exec('UPDATE productos SET v=? WHERE id=?', JSON.stringify({ ...p, on: !!b.on, agotado: b.on ? 0 : Date.now() }), p.id); }
       this.avisar('menu');

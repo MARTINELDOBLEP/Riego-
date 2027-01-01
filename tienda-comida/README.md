@@ -16,6 +16,10 @@ Tienda en línea para un local: los clientes piden para **retiro**, **delivery**
 
 La tienda parte cerrada para que nadie pida con los precios de ejemplo.
 
+## Boletas
+
+La tienda **no emite boletas**. En cada pedido del panel, **Boleta** muestra el detalle para copiarlo a [e-Boleta del SII](https://eboleta.sii.cl/), permite anotar el número, marcarla como hecha y avisar al cliente por WhatsApp. La pestaña Pedidos cuenta las que faltan. **Imprimir comanda** es solo para la cocina. Confirma con tu contador qué debes entregar según el medio de pago.
+
 ## Pago en línea (Mercado Pago, opcional)
 
 En <https://www.mercadopago.cl/developers> crea una aplicación, copia el **Access Token de producción** y agrégalo como secreto `MP_TOKEN` en el mismo lugar que la clave. La opción aparece sola. Haz una compra real pequeña antes de anunciarla. Las devoluciones se hacen en Mercado Pago.

@@ -43,6 +43,17 @@ function pintar() {
 }
 const SIG = { nuevo: ['preparando', 'Aceptar y preparar'], preparando: ['listo', 'Está listo'], listo: ['entregado', 'Entregado'], camino: ['entregado', 'Entregado'] };
 const paso = o => o.estado === 'listo' && o.tipo === 'delivery' ? ['camino', 'Salió a reparto'] : SIG[o.estado];
+const botonBoleta = o => o.estado === 'rechazado' ? '' : `<button class="g${o.boleta ? ' bh' : ''}" data-bol="${o.id}">${o.boleta ? '✓ Boleta hecha' : 'Boleta'}</button>`;
+/** La boleta la emite el local (SII o el voucher de la tarjeta). Aquí queda el detalle a mano y el registro de que se hizo. */
+const detalle = o => [`${D.tienda.nombre}, pedido ${o.num}`, ...o.items.map(x => `${x.n} × ${x.nombre}${x.extras.length ? ` (${x.extras.join(', ')})` : ''}: ${money(x.precio * x.n)}`), o.envio ? `Envío: ${money(o.envio)}` : '', o.descuento ? `Descuento: -${money(o.descuento)}` : '', o.propina ? `Propina (no va en la boleta): ${money(o.propina)}` : '', `Total boleta: ${money(o.total - (o.propina || 0))}`, `Pago: ${PAGOS[o.pago]}`].filter(Boolean).join('\n');
+const avisoBoleta = (o, ref) => `https://wa.me/${o.telefono}?text=${encodeURIComponent(`Hola ${o.nombre}, esta es la boleta de tu pedido ${o.num} en ${D.tienda.nombre}${ref ? ': ' + ref : '.'}`)}`;
+function verBoleta(id) {
+  const o = D.pedidos.find(z => z.id === id); if (!o) return;
+  $('dc').innerHTML = `<form id="fb" data-id="${o.id}"><h2>Boleta del pedido ${o.num}</h2><pre id="b-det">${esc(detalle(o))}</pre><div class="bs"><button type="button" class="g" data-copiar>Copiar detalle</button><a class="g" href="https://eboleta.sii.cl/" target="_blank" rel="noopener">Abrir e-Boleta del SII</a></div>
+  <label class="cp">Número o enlace de la boleta (opcional)<input id="b-ref" maxlength="200" value="${esc(o.boletaRef || '')}"></label>
+  <div class="bs"><button class="v">${o.boleta ? 'Guardar' : 'Marcar boleta hecha'}</button>${o.telefono ? '<button type="button" class="g" data-bwa>Enviar por WhatsApp</button>' : ''}${o.boleta ? '<button type="button" class="r" data-bno>Aún no está hecha</button>' : ''}<button type="button" class="g" data-x>Cerrar</button></div></form>`;
+  $('dlg').showModal();
+}
 function tarjeta(o) {
   const s = paso(o);
   return `<article class="c ${o.estado}"><div class="fila"><h3>${o.num} · ${o.tipo === 'mesa' ? 'Mesa ' + o.mesa : esc(o.nombre)}</h3><small>${hora(o.t)}</small></div>
@@ -51,15 +62,16 @@ function tarjeta(o) {
   ${o.nota ? `<p><strong>Comentario:</strong> ${esc(o.nota)}</p>` : ''}${o.tipo === 'mesa' && o.nombre ? `<p>${esc(o.nombre)}</p>` : ''}${o.tipo === 'delivery' ? `<p><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.direccion)}" target="_blank" rel="noopener">${esc(o.direccion)}</a>${o.referencia ? ', ' + esc(o.referencia) : ''} (${esc(o.zona)})</p>` : ''}
   ${o.telefono ? `<p><a href="tel:+${o.telefono}">+${o.telefono}</a> · <a href="https://wa.me/${o.telefono}?text=${encodeURIComponent(`Hola ${o.nombre}, te escribimos de ${D.tienda.nombre} por tu pedido ${o.num}.`)}" target="_blank" rel="noopener">WhatsApp</a></p>` : ''}
   <p class="tot">${money(o.total)} · ${PAGOS[o.pago]}</p>${o.descuento || o.propina ? `<p>${[o.descuento && `${o.premio ? 'Premio ' + esc(o.premio) : 'Cupón ' + esc(o.cupon)}: −${money(o.descuento)}`, o.propina && `Propina: ${money(o.propina)}`].filter(Boolean).join(' · ')}</p>` : ''}${o.vuelto ? `<p>Paga con ${money(o.vuelto)}, vuelto ${money(o.vuelto - o.total)}</p>` : ''}
-  <div class="bs">${s ? `<button class="p v" id="s-${o.id}" data-est="${s[0]}" data-id="${o.id}">${s[1]}</button>` : ''}${o.pago !== 'online' ? `<button class="g" id="p-${o.id}" data-pag="${o.pagado ? '' : 1}" data-id="${o.id}">${o.pagado ? 'Marcar por cobrar' : 'Marcar pagado'}</button>` : ''}<button class="g" data-imp="${o.id}">Imprimir</button>${o.estimada && ['nuevo', 'preparando'].includes(o.estado) ? `<button class="g" id="d-${o.id}" data-dem="${o.id}">+10 min</button>` : ''}${['nuevo', 'preparando'].includes(o.estado) ? `<button class="r" data-rech="${o.id}">Rechazar</button>` : ''}</div></article>`;
+  <div class="bs">${s ? `<button class="p v" id="s-${o.id}" data-est="${s[0]}" data-id="${o.id}">${s[1]}</button>` : ''}${o.pago !== 'online' ? `<button class="g" id="p-${o.id}" data-pag="${o.pagado ? '' : 1}" data-id="${o.id}">${o.pagado ? 'Marcar por cobrar' : 'Marcar pagado'}</button>` : ''}<button class="g" data-imp="${o.id}">Imprimir comanda</button>${botonBoleta(o)}${o.estimada && ['nuevo', 'preparando'].includes(o.estado) ? `<button class="g" id="d-${o.id}" data-dem="${o.id}">+10 min</button>` : ''}${['nuevo', 'preparando'].includes(o.estado) ? `<button class="r" data-rech="${o.id}">Rechazar</button>` : ''}</div></article>`;
 }
 function pedidos() {
   const P = D.pedidos, G = [['nuevo', 'Nuevos'], ['preparando', 'Preparando'], ['listo', 'Listos'], ['camino', 'En camino']], abiertas = P.filter(o => o.tipo === 'mesa' && o.estado === 'entregado' && !o.pagado), esp = P.filter(o => o.estado === 'pago' && Date.now() - o.t < 72e5), fin = P.filter(o => ['entregado', 'rechazado'].includes(o.estado) && o.dia === D.hoy && !abiertas.includes(o));
+  const sinB = P.filter(o => o.estado === 'entregado' && o.dia === D.hoy && !o.boleta).length;
   const h = G.map(([e, t]) => { const L = P.filter(o => o.estado === e).reverse(); return L.length ? `<h2>${t}</h2><div class="cols">${L.map(tarjeta).join('')}</div>` : ''; }).join('');
-  return faltan() + (h || `<div class="vacio"><h3>No hay pedidos pendientes</h3><p>Deja esta pantalla abierta. Cuando entre uno, suena y aparece aquí.</p></div>`)
+  return faltan() + (sinB ? `<p class="er">Faltan ${sinB === 1 ? '1 boleta' : sinB + ' boletas'} de pedidos entregados hoy.</p>` : '') + (h || `<div class="vacio"><h3>No hay pedidos pendientes</h3><p>Deja esta pantalla abierta. Cuando entre uno, suena y aparece aquí.</p></div>`)
     + (abiertas.length ? `<h2>Mesas por cobrar</h2><div class="cols">${abiertas.map(tarjeta).join('')}</div>` : '')
     + (esp.length ? `<h2>Esperando el pago en línea</h2>${esp.map(o => `<p>${o.num} · ${esc(o.nombre || 'Mesa ' + o.mesa)} · ${money(o.total)} · ${hora(o.t)}</p>`).join('')}` : '')
-    + (fin.length ? `<h2>Terminados hoy</h2><div class="rk">${fin.slice(0, 100).map(o => `<div class="fila"><span>${o.num} · ${esc(o.tipo === 'mesa' ? 'Mesa ' + o.mesa : o.nombre)} · ${ESTADOS[o.estado]}${o.estado === 'rechazado' && o.pagado ? ' <strong>(devolver el pago en Mercado Pago)</strong>' : ''}</span><b>${money(o.total)}</b></div>`).join('')}</div>` : '');
+    + (fin.length ? `<h2>Terminados hoy</h2><div class="rk">${fin.slice(0, 100).map(o => `<div class="fila"><span>${o.num} · ${esc(o.tipo === 'mesa' ? 'Mesa ' + o.mesa : o.nombre)} · ${ESTADOS[o.estado]}${o.estado === 'rechazado' && o.pagado ? ' <strong>(devolver el pago en Mercado Pago)</strong>' : ''}</span><b>${money(o.total)}</b>${botonBoleta(o)}</div>`).join('')}</div>` : '');
 }
 function faltan() {
   const t = D.tienda, F = []; if (!t.pausada) return '';
@@ -153,6 +165,10 @@ document.addEventListener('click', e => {
   else if (d.est) { b.disabled = true; mandar('estado', { id: d.id, estado: d.est }).then(() => b.disabled = false); }
   else if ('pag' in d) mandar('pagado', { id: d.id, pagado: !!d.pag });
   else if (d.imp) imprimir(boleta(D.pedidos.find(o => o.id === d.imp)));
+  else if (d.bol) verBoleta(d.bol);
+  else if ('copiar' in d) navigator.clipboard?.writeText($('b-det').textContent).then(() => avisar('Detalle copiado'), () => avisar('Mantén apretado el texto para copiarlo'));
+  else if ('bwa' in d) window.open(avisoBoleta(D.pedidos.find(o => o.id === $('fb').dataset.id), val('b-ref')), '_blank', 'noopener');
+  else if ('bno' in d) { mandar('boleta', { id: $('fb').dataset.id, boleta: false }); $('dlg').close(); }
   else if (d.rech) { const o = D.pedidos.find(z => z.id === d.rech); $('dc').innerHTML = `<form id="fr" data-id="${o.id}"><h2>Rechazar el pedido ${o.num}</h2><label class="cp">Motivo, lo verá el cliente<input id="r-m" maxlength="120" list="ms"></label><datalist id="ms"><option value="Se acabó un producto."><option value="Estamos con mucha demora."><option value="Tu dirección está fuera de la zona de reparto."></datalist>${o.pagado ? '<p class="er">Este pedido ya está pagado. Debes devolver el dinero.</p>' : ''}<div class="guardar"><button type="button" class="g" data-x>Volver</button><button>Rechazar pedido</button></div></form>`; $('dlg').showModal(); }
   else if (d.stock) { const p = D.productos.find(z => z.id === d.stock); mandar('stock', { id: p.id, on: !p.on }, p.on ? `${p.nombre}: sin stock` : `${p.nombre}: disponible`); }
   else if (d.todo) mandar('stock', { id: D.productos.filter(p => !p.on).map(p => p.id), on: true }, 'Todo disponible');
@@ -174,6 +190,7 @@ document.addEventListener('input', e => { if (e.target.closest('#fa')) sucio = t
 document.addEventListener('change', async e => { if (e.target.id !== 'f-foto' || !e.target.files[0]) return; const s = document.querySelector('#fp .guardar button:last-child'); s.disabled = true; try { avisar('Subiendo la foto…'); foto = (await api('panel/foto', await achicar(e.target.files[0]))).id; verFoto(); avisar('Foto lista'); } catch (x) { avisar(x.message); } s.disabled = false; });
 document.addEventListener('submit', async e => {
   if (e.target.id === 'entrar') return; e.preventDefault();
+  if (e.target.id === 'fb') { if (await mandar('boleta', { id: e.target.dataset.id, boleta: true, ref: val('b-ref') }, 'Boleta anotada')) $('dlg').close(); return; }
   if (e.target.id === 'fk') return tarjeta2(val('k-corto'));
   if (e.target.id === 'fa') {
     const a = leerAjustes(), v = D.tienda, f = $('a-logof').files[0];

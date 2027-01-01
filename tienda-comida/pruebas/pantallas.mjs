@@ -29,6 +29,7 @@ try {
   await pa.click('[data-est=preparando]'); await c.waitForFunction(() => document.querySelector('.ya')?.textContent === 'Preparando'); const h0 = await texto(c, '.hr'); await pa.click('[data-dem]'); await c.waitForFunction(h => document.querySelector('.hr').innerText.replace(/\s+/g, ' ') !== h, h0);
   await pa.click('[data-est=listo]'); await pa.click('[data-est=camino]'); await pa.click('.c.camino [data-est=entregado]'); await c.click('[data-a=estrella][data-n="5"]'); await c.fill('#otxt', 'Muy rica'); await c.click('[data-a=opinar]'); await c.waitForSelector('.nt:has-text("★★★★★")');
   assert.match(await texto(c, '#hc'), /Sumaste un punto. Te faltan 9 puntos para Papas/); await foto(c, 'k1');
+  await pa.locator('[data-bol]').first().click(); await pa.fill('#b-ref', 'N° 15'); await foto(pa, 'k4'); await pa.click('#fb .v'); await pa.waitForSelector('[data-bol].bh');
   await pa.click('[data-tab=puntos]'); await pa.fill('#k-corto', corto); await pa.click('#fk button'); await pa.waitForSelector('[data-kacc=sumar]'); assert.match(await texto(pa, '#kres'), /1 de 10/); await pa.click('[data-kacc=sumar]'); await pa.waitForFunction(() => /ya sumó/.test(document.querySelector('#toast').textContent)); await foto(pa, 'k2');
   // se acaba un producto que el cliente ya tiene en el carro
   await c.click('[data-a=x]'); assert.match(await texto(c, '#otra'), /Doble Brasa, 1 × Papas/); await foto(c, 'c0b');

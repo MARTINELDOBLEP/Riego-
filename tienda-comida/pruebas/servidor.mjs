@@ -74,6 +74,8 @@ try {
   const pj = JSON.parse(readFileSync(d + '/pass.json')); ok(pj.passTypeIdentifier === 'pass.cl.prueba' && pj.teamIdentifier === 'EQUIPO1234' && pj.locations[0].relevantText === 'Estás cerca' && pj.barcodes[0].message === tj.corto);
   execFileSync('openssl', ['smime', '-verify', '-inform', 'DER', '-in', 'signature', '-content', 'manifest.json', '-CAfile', T.ca, '-purpose', 'any', '-out', 'x'], { cwd: d, stdio: 'pipe' }); ok(true, 'firma'); for (const [f, h] of Object.entries(JSON.parse(readFileSync(d + '/manifest.json')))) ok(createHash('sha1').update(readFileSync(d + '/' + f)).digest('hex') === h, f);
   ok((await pedir(`apple/v1/passes/pass.cl.prueba/${tj.id}`)).s === 401); ok((await pedir(`apple/v1/passes/pass.cl.prueba/${tj.id}`, undefined, { authorization: 'ApplePass ' + tj.id })).s === 200, 'el iPhone puede pedir la tarjeta al día');
+  // boletas
+  ok((await pedir('panel/boleta', { id: 'x', boleta: true })).s === 404); const bol = (await pedir('panel/boleta', { id: p1.id, boleta: true, ref: 'N° 15' })).d.pedidos.find(z => z.id === p1.id); ok(bol.boleta === true && bol.boletaRef === 'N° 15', 'boleta anotada'); ok((await pedir('pedido/' + p1.id)).d.boletaRef === undefined, 'el registro es solo del local');
   // stock
   await pedir('panel/stock', { id: 'p0', on: false }); ok((await pedir('pedido', { ...base, clave: clave() })).d.agotados[0] === 'p0'); await pedir('panel/stock', { id: ['p0'], on: true });
   // estados y aviso en vivo
