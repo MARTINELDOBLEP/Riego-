@@ -35,6 +35,33 @@ Todo se maneja desde el panel:
 
 Los productos, precios y fotos de inicio son de ejemplo (fotos de [Unsplash](https://unsplash.com/license)). Cámbialos por los de tu comida antes de abrir.
 
+## Tarjeta de puntos y Wallet
+
+Se activa en **Ajustes → Tarjeta de puntos**. El cliente crea su tarjeta con un toque, sin registrarse, y gana un punto por cada día que compra. En el local, suma mostrando su código en la pestaña **Puntos**. Funciona sin conectar nada más.
+
+Si además conectas las Wallet, el cliente la guarda en su celular y este le puede avisar cuando pasa cerca. La ubicación la revisa el teléfono: la tienda nunca la recibe.
+
+| | Google Wallet (Android) | Apple Wallet (iPhone) |
+|---|---|---|
+| Aviso al pasar cerca | Sí, con texto de Google | Sí, con tu texto |
+| Los puntos cambian solos | Sí | No: el cliente actualiza la tarjeta en su Wallet |
+| Qué necesitas | Cuenta de emisor de Google Wallet | Cuenta de desarrollador de Apple (pagada) |
+
+El celular decide cuándo mostrar el aviso, y el cliente puede apagarlo.
+
+**Google.** Crea la cuenta de emisor en <https://pay.google.com/business/console>, activa la Google Wallet API en Google Cloud, crea una cuenta de servicio con una llave JSON y agrégala como usuario en la consola de Wallet. Después guarda estos secretos en Cloudflare:
+- `GOOGLE_EMISOR`: el número de emisor.
+- `GOOGLE_CUENTA`: todo el contenido del archivo JSON.
+
+Al principio solo sirve para cuentas de prueba. Pide el acceso de publicación en la misma consola.
+
+**Apple.** En <https://developer.apple.com/account> crea un *Pass Type ID* y su certificado. Después guarda estos secretos, en formato PEM:
+- `APPLE_CERT`: el certificado del pase.
+- `APPLE_LLAVE`: su llave privada, sin contraseña.
+- `APPLE_WWDR`: el certificado intermedio de Apple (WWDR) que corresponde al tuyo.
+
+El certificado vence: renuévalo antes de la fecha.
+
 ## Uso diario
 
 - Deja `/panel` abierto en un celular, tablet o computador, y toca la franja amarilla si aparece: activa el sonido.

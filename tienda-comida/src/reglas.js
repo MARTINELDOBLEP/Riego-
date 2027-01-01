@@ -96,6 +96,7 @@ export function armarPedido(b, c, productos, conPagoOnline, t = Date.now()) {
   }
   o.pago = b.pago;
   if (!(b.pago === 'online' ? conPagoOnline : ['efectivo', 'tarjeta', 'transferencia'].includes(b.pago) && c[b.pago])) throw new Falla('Elige cómo vas a pagar.');
+  if (b.premio) { if (!c.puntos) throw new Falla('Los premios no están activos.'); if (b.cupon) throw new Falla('Usa tu premio o un cupón, no los dos.'); if (b.pago === 'online') throw new Falla('Para usar tu premio, elige pagar al recibir.'); o.premio = c.puntosPremio; o.descuento = Math.min(subtotal, c.puntosValor); }
   if (b.cupon) { const k = buscarCupon(b.cupon, c, subtotal, t); o.cupon = k.codigo; o.descuento = rebaja(k, subtotal); if (k.unico && !o.telefono) throw new Falla('Ese cupón es solo para retiro o delivery.', 400, { cupon: true }); }
   if (c.propina && tipo !== 'retiro' && [5, 10, 15].includes(b.propina)) o.propina = Math.round((subtotal - (o.descuento || 0)) * b.propina / 100);
   o.total = subtotal - (o.descuento || 0) + o.envio + (o.propina || 0);
@@ -134,6 +135,10 @@ export function limpiarConfig(b, v) {
     horario: v.horario.map((x, i) => { const n = b.horario?.[i]; return n && h(n.de) && h(n.a) ? { on: !!n.on, de: n.de, a: n.a } : x; }),
   };
   if (b.whatsapp && !c.whatsapp) throw new Falla('El WhatsApp debe ser un celular chileno de 9 dígitos.');
+  const num = (x, m) => Number.isFinite(+x) && Math.abs(+x) <= m ? Math.round(+x * 1e6) / 1e6 : 0;
+  Object.assign(c, { puntos: !!b.puntos, puntosMeta: entero(b.puntosMeta, 2, 50), puntosPremio: texto(b.puntosPremio, 40), puntosValor: entero(b.puntosValor, 0, 999999), puntosMinimo: entero(b.puntosMinimo, 0, 999999), puntosMensaje: texto(b.puntosMensaje, 100), lat: num(b.lat, 90), lng: num(b.lng, 180), logo: /^[a-z0-9]{16}$/.test(b.logo) ? b.logo : v.logo, logoDe: b.logoDe === 'foto' ? 'foto' : '' });
+  if (c.puntos && !c.puntosPremio) throw new Falla('Escribe cuál es el premio de la tarjeta de puntos.');
+  if (c.puntos && !c.puntosValor) throw new Falla('Escribe cuánto vale el premio en pesos.');
   for (const k of c.cupones) {
     if (k.codigo.length < 3) throw new Falla('El código de un cupón necesita al menos 3 letras o números.');
     if (!k.valor) throw new Falla(`Escribe cuánto descuenta el cupón ${k.codigo}.`);

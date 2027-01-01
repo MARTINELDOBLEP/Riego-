@@ -4,7 +4,7 @@ const leer = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; 
 const anotar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const Q = new URLSearchParams(location.search);
 let M = null, carro = leer('carro', []), datos = leer('datos', {}), mios = leer('mios', []), P = {}, actual = null, abierto = false, dir = 1;
-let vista = null, el = null, clave = leer('clave', ''), enviando = false, dividir = 2, viendo = '', corta, tt, cupon = null, editando = -1, nota = 0, pct = 0;
+let vista = null, el = null, clave = leer('clave', ''), enviando = false, dividir = 2, viendo = '', corta, tt, cupon = null, editando = -1, nota = 0, pct = 0, K = null, premio = false;
 const mesaQR = +Q.get('mesa') || 0;
 
 const prod = id => M.productos.find(p => p.id === id);
@@ -29,7 +29,7 @@ function pintar() {
   S.setProperty('--c', c); S.setProperty('--on', tinta(c)); S.colorScheme = tinta(T.bg) === '#fff' ? 'dark' : 'light';
   $('icono').href = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="${c}"/><text x="32" y="46" text-anchor="middle" font-family="Arial" font-weight="900" font-size="40" fill="${tinta(c)}">${esc(t.nombre[0] || '')}</text></svg>`);
   $('est').innerHTML = `<i class="${M.local.abierta ? 'si' : 'no'}"></i>${M.local.abierta ? 'Abierto' : 'Cerrado'}${M.nota ? ` · ★ ${String(M.nota.prom).replace('.', ',')} (${M.nota.n})` : ''}`;
-  pintarDatos(); otraVez();
+  pintarDatos(); otraVez(); pintarPuntos();
   const av = !M.local.abierta ? M.local.motivo : t.aviso; $('aviso').hidden = !av; $('aviso').textContent = av;
   $('mis').hidden = !mios.length;
   const cats = [...new Set(M.productos.map(p => p.cat))];
@@ -57,6 +57,28 @@ function pintarDatos() {
 function otraVez() {
   const L = leer('ultimo', []).filter(sirve), ya = !L.length || carro.length;
   $('otra').innerHTML = ya ? '' : `<div><span><strong>¿Lo mismo de la otra vez?</strong><small>${esc(L.map(l => `${l.n} × ${prod(l.id).nombre}`).join(', '))}</small></span><button data-a="repetir">Repetir por ${money(L.reduce((a, l) => a + precio(l) * l.n, 0))}</button></div>`;
+}
+/* ---- tarjeta de puntos ---- */
+const timbres = () => { const m = M.tienda.puntosMeta, n = K ? Math.min(K.puntos, m) : 0; return `<span class="tim" style="--n:${m > 12 ? 10 : Math.ceil(m / (m > 6 ? 2 : 1))}" role="img" aria-label="${n} de ${m} puntos">${Array.from({ length: m }, (_, i) => `<i class="${i < n ? 'si' : ''}">${i < n ? '✓' : i + 1}</i>`).join('')}</span>`; };
+const gano = () => !!K && K.puntos >= M.tienda.puntosMeta;
+const lleva = () => gano() ? `Ya ganaste: ${esc(M.tienda.puntosPremio)}` : K ? `Te ${M.tienda.puntosMeta - K.puntos === 1 ? 'falta 1 punto' : `faltan ${M.tienda.puntosMeta - K.puntos} puntos`} para ${esc(M.tienda.puntosPremio)}` : `Junta ${M.tienda.puntosMeta} puntos y gana ${esc(M.tienda.puntosPremio)}`;
+function pintarPuntos() {
+  $('puntos').hidden = !M.tienda.puntos; if (!M.tienda.puntos) return;
+  $('puntos').innerHTML = `<div><span><strong>${lleva()}</strong><small>${K ? 'Sumas uno cada día que compras' : 'Tarjeta gratis, sin registrarte'}</small></span>${timbres()}<button data-a="puntos">${K ? 'Ver mi tarjeta' : 'Quiero mi tarjeta'}</button></div>`;
+}
+async function traerTarjeta() {
+  const id = leer('tarjeta', ''); if (!M?.tienda.puntos || !id) return;
+  try { const n = await api('tarjeta/' + id), cambio = JSON.stringify(n) !== JSON.stringify(K); K = n; if (cambio) { pintarPuntos(); if (vista === 'puntos') verPuntos(); } } catch (e) { if (e.codigo === 404) { K = null; anotar('tarjeta', ''); pintarPuntos(); } }
+}
+async function crearTarjeta() { if (!K) { K = await api('tarjeta', {}); anotar('tarjeta', K.id); pintarPuntos(); } return K; }
+const pideQR = () => window.qrcode ? Promise.resolve() : new Promise((r, j) => { const s = document.createElement('script'); s.src = 'qrcode.js'; s.onload = r; s.onerror = j; document.head.append(s); });
+async function verPuntos() {
+  try { await crearTarjeta(); await pideQR(); } catch (e) { return avisar(e.message || 'No hay conexión. Intenta de nuevo.'); }
+  const t = M.tienda, q = window.qrcode(0, 'M'), ios = /iPhone|iPad/.test(navigator.userAgent) || navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent), and = /Android/.test(navigator.userAgent); q.addData(K.corto); q.make();
+  const g = M.wallet.google && !ios, a = M.wallet.apple && !and;
+  mostrar('puntos', `${cab('Tu tarjeta')}<div class="tarj"><strong>${esc(t.nombre)}</strong>${timbres()}<p>${lleva()}</p><div class="qr">${q.createSvgTag({ cellSize: 5, margin: 8, scalable: true })}</div><b>${esc(K.corto)}</b></div>
+  ${g ? '<button class="wal" data-a="google">Guardar en Google Wallet</button>' : ''}${a ? `<a class="wal" href="/api/tarjeta/${K.id}/apple">Guardar en Apple Wallet</a>` : ''}${(g || a) && t.lat ? '<p class="chico">Si la guardas, tu celular puede avisarte cuando pases cerca del local. Tu ubicación no sale de tu teléfono hacia la tienda.</p>' : ''}
+  <h3>Cómo funciona</h3><p>Ganas un punto cada día que compras${t.puntosMinimo ? ` ${money(t.puntosMinimo)} o más` : ''}, aquí o en el local mostrando este código. Con ${t.puntosMeta} puntos, el premio se usa al pagar tu pedido.</p>${g || a ? '' : '<p>La tarjeta queda guardada en este celular.</p>'}`);
 }
 const simple = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function filtrar() {
@@ -122,7 +144,8 @@ function verCarro() {
 }
 
 const envio = () => datos.tipo !== 'delivery' ? 0 : M.tienda.gratisDesde && subtotal() >= M.tienda.gratisDesde ? 0 : M.tienda.zonas.find(z => z.id === datos.zona)?.costo || 0;
-const rebaja = () => !cupon || subtotal() < cupon.minimo ? 0 : Math.min(subtotal(), cupon.tipo === 'pct' ? Math.round(subtotal() * cupon.valor / 100) : cupon.valor);
+const usaPremio = () => premio && gano() && M.tienda.puntos && datos.pago !== 'online';
+const rebaja = () => usaPremio() ? Math.min(subtotal(), M.tienda.puntosValor) : !cupon || subtotal() < cupon.minimo ? 0 : Math.min(subtotal(), cupon.tipo === 'pct' ? Math.round(subtotal() * cupon.valor / 100) : cupon.valor);
 const propina = () => M.tienda.propina && datos.tipo !== 'retiro' ? Math.round((subtotal() - rebaja()) * pct / 100) : 0;
 const total = () => subtotal() - rebaja() + envio() + propina();
 function horas() {
@@ -149,8 +172,9 @@ function verDatos(error = '') {
   <h3>¿Cómo pagas?</h3>${pg.map(x => `<label class="op"><input type="radio" name="pago" value="${x}"${x === datos.pago ? ' checked' : ''}><span>${PAGOS[x]}<small>${{ efectivo: 'Pagas al recibir', tarjeta: 'Con la máquina, al recibir', transferencia: 'Te mostramos los datos al confirmar', online: 'Tarjeta o saldo, con Mercado Pago' }[x]}</small></span></label>`).join('')}
   ${datos.pago === 'efectivo' && k !== 'mesa' ? cp('vuelto', '¿Con cuánto pagas? (opcional, para llevarte vuelto)', 'inputmode="numeric" maxlength="9"') : ''}
   ${t.propina && k !== 'retiro' ? `<h3>¿Quieres dejar propina?</h3><div class="tres">${[0, 5, 10, 15].map(x => `<label class="op"><input type="radio" name="propina" value="${x}"${x === pct ? ' checked' : ''}>${x ? x + '%' : 'No'}</label>`).join('')}</div>` : ''}
-  <h3>¿Tienes un cupón?</h3>${cupon ? `<div class="cu"><span><strong>${esc(cupon.codigo)}</strong> ${rebaja() ? 'aplicado' : `es desde ${money(cupon.minimo)}`}</span><button type="button" class="tx" data-a="sincupon">Quitar</button></div>` : '<div class="cu"><input id="cup" maxlength="20" autocapitalize="characters" autocomplete="off" placeholder="Código" aria-label="Código del cupón"><button type="button" class="gh" data-a="cupon">Aplicar</button></div><div id="cuer" role="alert"></div>'}
-  <h3>Resumen</h3><div class="sm"><span>Subtotal</span><span>${money(subtotal())}</span></div>${rebaja() ? `<div class="sm ah"><span>Cupón ${esc(cupon.codigo)}</span><span>−${money(rebaja())}</span></div>` : ''}${k === 'delivery' ? `<div class="sm"><span>Envío</span><span>${datos.zona ? envio() ? money(envio()) : 'Gratis' : 'Elige tu zona'}</span></div>` : ''}${propina() ? `<div class="sm"><span>Propina</span><span>${money(propina())}</span></div>` : ''}<div class="sm t"><span>Total</span><span>${money(total())}</span></div>
+  ${t.puntos && gano() && datos.pago !== 'online' ? `<h3>Tu tarjeta de puntos</h3><label class="op"><input type="checkbox" name="premio"${premio ? ' checked' : ''}><span>Usar mi premio: ${esc(t.puntosPremio)}<small>Descuenta hasta ${money(t.puntosValor)} de este pedido</small></span></label>` : ''}
+  ${usaPremio() ? '' : '<h3>¿Tienes un cupón?</h3>'}${usaPremio() ? '' : cupon ? `<div class="cu"><span><strong>${esc(cupon.codigo)}</strong> ${rebaja() ? 'aplicado' : `es desde ${money(cupon.minimo)}`}</span><button type="button" class="tx" data-a="sincupon">Quitar</button></div>` : '<div class="cu"><input id="cup" maxlength="20" autocapitalize="characters" autocomplete="off" placeholder="Código" aria-label="Código del cupón"><button type="button" class="gh" data-a="cupon">Aplicar</button></div><div id="cuer" role="alert"></div>'}
+  <h3>Resumen</h3><div class="sm"><span>Subtotal</span><span>${money(subtotal())}</span></div>${rebaja() ? `<div class="sm ah"><span>${usaPremio() ? `Premio: ${esc(t.puntosPremio)}` : `Cupón ${esc(cupon.codigo)}`}</span><span>−${money(rebaja())}</span></div>` : ''}${k === 'delivery' ? `<div class="sm"><span>Envío</span><span>${datos.zona ? envio() ? money(envio()) : 'Gratis' : 'Elige tu zona'}</span></div>` : ''}${propina() ? `<div class="sm"><span>Propina</span><span>${money(propina())}</span></div>` : ''}<div class="sm t"><span>Total</span><span>${money(total())}</span></div>
   ${falta > 0 ? `<p class="er">Te faltan ${money(falta)} para el mínimo de delivery.</p>` : ''}<div id="err" role="alert">${error ? `<p class="er">${esc(error)}</p>` : ''}</div>
   <button class="ppal" id="env"${enviando || falta > 0 || !pg.length ? ' disabled' : ''}>${enviando ? 'Enviando…' : datos.pago === 'online' ? `Pagar ${money(total())}` : 'Hacer el pedido'}</button><button type="button" class="gh" style="width:100%;margin-top:8px" data-a="carro">Volver al pedido</button></form>`);
   if (error) $('err').scrollIntoView({ block: 'center' });
@@ -173,9 +197,9 @@ async function enviar() {
   anotar('datos', { ...datos, nota: '', vuelto: '', hora: '' });
   enviando = true; $('env').disabled = true; $('env').textContent = 'Enviando…';
   try {
-    const o = await api('pedido', { ...datos, mesa: +datos.mesa, vuelto: datos.pago === 'efectivo' ? +String(datos.vuelto || '').replace(/\D/g, '') : 0, clave, cupon: rebaja() ? cupon.codigo : '', propina: propina() ? pct : 0, total: total(), items: carro.map(({ id, n, extras, nota, op }) => ({ id, n, extras, nota, op })) });
+    const o = await api('pedido', { ...datos, mesa: +datos.mesa, vuelto: datos.pago === 'efectivo' ? +String(datos.vuelto || '').replace(/\D/g, '') : 0, clave, tarjeta: K?.id || '', premio: usaPremio(), cupon: rebaja() && !usaPremio() ? cupon.codigo : '', propina: propina() ? pct : 0, total: total(), items: carro.map(({ id, n, extras, nota, op }) => ({ id, n, extras, nota, op })) });
     enviando = false; mios = [o.id, ...mios.filter(i => i !== o.id)].slice(0, 20); anotar('mios', mios); P[o.id] = o;
-    anotar('ultimo', carro); cupon = null; pct = 0;
+    anotar('ultimo', carro); cupon = null; pct = 0; premio = false; traerTarjeta();
     if (o.estado === 'pago' && o.link) { location.href = o.link; return; }
     carro = []; datos.nota = datos.vuelto = ''; cambioCarro(); $('mis').hidden = false; seguir(o.id);
   } catch (e) {
@@ -185,6 +209,7 @@ async function enviar() {
     if (e.agotados || e.cambio || e.cerrada) await cargar();
     if (e.agotados) { verCarro(); return avisar(e.message); }
     if (e.cupon) cupon = null;
+    if (e.premio) { premio = false; await traerTarjeta(); }
     verDatos(e.message);
   }
 }
@@ -192,7 +217,7 @@ async function enviar() {
 /* ---- seguimiento ---- */
 function seguir(id) {
   corta?.(); vista = null; let vivo = true; // si se cierra la hoja, una respuesta atrasada no la vuelve a abrir
-  const traer = async () => { try { const o = await api('pedido/' + id); P[id] = o; if (vivo && !document.activeElement?.matches('#otxt')) verPedido(id); } catch (e) { if (vivo && e.codigo === 404) { mios = mios.filter(i => i !== id); anotar('mios', mios); cerrar(); avisar(e.message); } } };
+  const traer = async () => { try { const o = await api('pedido/' + id); P[id] = o; if (o.sellado && o.estado === 'entregado') await traerTarjeta(); if (vivo && !document.activeElement?.matches('#otxt')) verPedido(id); } catch (e) { if (vivo && e.codigo === 404) { mios = mios.filter(i => i !== id); anotar('mios', mios); cerrar(); avisar(e.message); } } };
   if (P[id]) verPedido(id); else mostrar('pedido', cab('Tu pedido') + '<p>Cargando…</p>');
   const fin = enVivo(id, traer); corta = () => { vivo = false; fin(); };
 }
@@ -203,18 +228,19 @@ function verPedido(id) {
   const wa = t.whatsapp && o.estado !== 'pago' && `https://wa.me/${t.whatsapp}?text=${encodeURIComponent(textoWa(o))}`;
   mostrar('pedido', cab(`Pedido ${o.num}`) + (o.estado === 'pago' ? `<p class="nt">Falta el pago. Apenas se confirme, el local empieza a prepararlo.</p><a class="bt" href="${esc(o.link || '')}">Pagar ${money(o.total)}</a><button class="gh" style="width:100%;margin-top:8px" data-a="verificar" data-id="${id}">Ya pagué</button>`
     : o.estado === 'rechazado' ? `<p class="er">El local no pudo tomar tu pedido.${o.motivo ? ' ' + esc(o.motivo) : ''}${o.pagado ? ' Te contactarán para devolver tu pago.' : ''}</p>`
-      : `<ul class="ps">${F.map((f, k) => `<li class="${k <= i ? 'ok' : ''}${k === i ? ' ya' : ''}"${k === i ? ' aria-current="step"' : ''}>${f === 'entregado' && o.tipo === 'retiro' ? 'Retirado' : f === 'listo' && o.tipo === 'retiro' ? 'Listo para retirar' : ESTADOS[f]}</li>`).join('')}</ul>${o.estimada && !['entregado', 'listo'].includes(o.estado) ? `<p class="hr">${o.tipo === 'delivery' ? 'Llega' : 'Está listo'} cerca de las <b>${hora(o.estimada)}</b></p>` : ''}${o.estado === 'entregado' ? opinar(o) : ''}`)
-    + `<p>${o.tipo === 'mesa' ? `Mesa ${o.mesa}` : o.tipo === 'delivery' ? `Va a ${esc(o.direccion)}` : `Retiras en ${esc(t.direccion || 'el local')}`}${o.hora ? `, a las ${esc(o.hora)}` : ''}. Pedido a las ${hora(o.t)}.</p><h3>Detalle</h3>${lineas}${o.descuento ? `<div class="sm ah"><span>Cupón ${esc(o.cupon)}</span><span>−${money(o.descuento)}</span></div>` : ''}${o.tipo === 'delivery' ? `<div class="sm"><span>Envío</span><span>${o.envio ? money(o.envio) : 'Gratis'}</span></div>` : ''}${o.propina ? `<div class="sm"><span>Propina</span><span>${money(o.propina)}</span></div>` : ''}<div class="sm t"><span>Total</span><span>${money(o.total)}</span></div><p>${PAGOS[o.pago]}${o.pagado ? ', pagado' : ''}</p>`
+      : `<ul class="ps">${F.map((f, k) => `<li class="${k <= i ? 'ok' : ''}${k === i ? ' ya' : ''}"${k === i ? ' aria-current="step"' : ''}>${f === 'entregado' && o.tipo === 'retiro' ? 'Retirado' : f === 'listo' && o.tipo === 'retiro' ? 'Listo para retirar' : ESTADOS[f]}</li>`).join('')}</ul>${o.estimada && !['entregado', 'listo'].includes(o.estado) ? `<p class="hr">${o.tipo === 'delivery' ? 'Llega' : 'Está listo'} cerca de las <b>${hora(o.estimada)}</b></p>` : ''}${(o.estado === 'entregado' ? opinar(o) : '') + sello(o)}`)
+    + `<p>${o.tipo === 'mesa' ? `Mesa ${o.mesa}` : o.tipo === 'delivery' ? `Va a ${esc(o.direccion)}` : `Retiras en ${esc(t.direccion || 'el local')}`}${o.hora ? `, a las ${esc(o.hora)}` : ''}. Pedido a las ${hora(o.t)}.</p><h3>Detalle</h3>${lineas}${o.descuento ? `<div class="sm ah"><span>${o.premio ? `Premio: ${esc(o.premio)}` : `Cupón ${esc(o.cupon)}`}</span><span>−${money(o.descuento)}</span></div>` : ''}${o.tipo === 'delivery' ? `<div class="sm"><span>Envío</span><span>${o.envio ? money(o.envio) : 'Gratis'}</span></div>` : ''}${o.propina ? `<div class="sm"><span>Propina</span><span>${money(o.propina)}</span></div>` : ''}<div class="sm t"><span>Total</span><span>${money(o.total)}</span></div><p>${PAGOS[o.pago]}${o.pagado ? ', pagado' : ''}</p>`
     + (o.pago === 'transferencia' && !o.pagado && t.datosTransferencia && o.estado !== 'rechazado' ? `<div class="nt"><strong>Transfiere ${money(o.total)} a:</strong>\n${esc(t.datosTransferencia)}\nEn el comentario pon: Pedido ${o.num}</div>` : '')
     + (o.tipo === 'mesa' && !['pago', 'rechazado'].includes(o.estado) ? mesaHtml(o) : '')
     + (wa ? `<a class="bt" href="${esc(wa)}" target="_blank" rel="noopener">Enviarlo también por WhatsApp</a>` : ''));
 }
+const sello = o => !M.tienda.puntos ? '' : o.tarjeta ? o.sellado === 1 && K ? `<div class="nt">Sumaste un punto. ${lleva()}.</div>` : '' : `<div class="nt" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span>Suma un punto con este pedido y gana ${esc(M.tienda.puntosPremio)}</span><button data-a="sumarpunto" data-id="${o.id}">Sumar</button></div>`;
 const opinar = o => o.estrellas ? `<p class="nt">Gracias por tu opinión: ${'★'.repeat(o.estrellas)}</p>` : `<div class="opi"><strong>¿Qué tal estuvo?</strong><div>${[1, 2, 3, 4, 5].map(n => `<button class="${n <= nota ? 'on' : ''}" data-a="estrella" data-n="${n}" aria-label="${n} de 5"${n === nota ? ' aria-pressed="true"' : ''}>★</button>`).join('')}</div>${nota ? `<label class="cp"><input id="otxt" maxlength="300" placeholder="Cuéntale al local (opcional)" aria-label="Comentario"></label><button data-a="opinar" data-id="${o.id}">Enviar</button>` : ''}</div>`;
 function mesaHtml(o) {
   const A = mios.map(i => P[i]).filter(x => x && x.tipo === 'mesa' && x.mesa === o.mesa && !x.pagado && !['pago', 'rechazado'].includes(x.estado) && Date.now() - x.t < 432e5), T = A.reduce((a, x) => a + x.total, 0);
   return `<div class="nt" style="white-space:normal"><div class="sm"><strong>Lo que has pedido en la mesa ${o.mesa}</strong><strong>${money(T)}</strong></div><div class="sm" style="align-items:center"><span class="cant">Entre <button class="gh" data-a="d-" aria-label="Menos personas">−</button><b>${dividir}</b><button class="gh" data-a="d+" aria-label="Más personas">+</button></span><b style="font-size:21px">${money(Math.ceil(T / dividir))} c/u</b></div></div><div class="fin"><button class="gh" data-a="x">Pedir algo más</button><button data-a="cuenta" data-id="${o.id}"${o.cuenta ? ' disabled' : ''}>${o.cuenta ? 'Cuenta pedida' : 'Pedir la cuenta'}</button></div>`;
 }
-const textoWa = o => [`Hola, hice el pedido ${o.num}`, ...o.items.map(x => `${x.n} x ${x.nombre}${x.extras.length ? ` (${x.extras.join(', ')})` : ''}${x.nota ? `, ${x.nota}` : ''}`), o.descuento && `Cupón ${o.cupon}: -${money(o.descuento)}`, o.propina && `Propina: ${money(o.propina)}`, `Total: ${money(o.total)} (${PAGOS[o.pago]})`, o.tipo === 'mesa' ? `Mesa ${o.mesa}` : o.tipo === 'delivery' ? `Delivery a ${o.direccion}${o.referencia ? `, ${o.referencia}` : ''} (${o.zona})` : 'Retiro en el local', o.hora && `Para las ${o.hora}`, o.nombre && `Nombre: ${o.nombre}`, o.nota && `Comentario: ${o.nota}`].filter(Boolean).join('\n');
+const textoWa = o => [`Hola, hice el pedido ${o.num}`, ...o.items.map(x => `${x.n} x ${x.nombre}${x.extras.length ? ` (${x.extras.join(', ')})` : ''}${x.nota ? `, ${x.nota}` : ''}`), o.descuento && `${o.premio ? 'Premio ' + o.premio : 'Cupón ' + o.cupon}: -${money(o.descuento)}`, o.propina && `Propina: ${money(o.propina)}`, `Total: ${money(o.total)} (${PAGOS[o.pago]})`, o.tipo === 'mesa' ? `Mesa ${o.mesa}` : o.tipo === 'delivery' ? `Delivery a ${o.direccion}${o.referencia ? `, ${o.referencia}` : ''} (${o.zona})` : 'Retiro en el local', o.hora && `Para las ${o.hora}`, o.nombre && `Nombre: ${o.nombre}`, o.nota && `Comentario: ${o.nota}`].filter(Boolean).join('\n');
 async function verMios() {
   mostrar('mios', cab('Mis pedidos') + '<p>Cargando…</p>');
   await Promise.all(mios.slice(0, 10).map(async i => { try { P[i] = await api('pedido/' + i); } catch {} }));
@@ -231,6 +257,8 @@ const A = {
   rapido: d => { const p = prod(d.id); if (p.opciones.lista.length || p.extras.length) return verProducto(d.id); meter({ id: d.id, n: 1, extras: [], nota: '' }); avisar(`${p.nombre} agregado`); },
   editar: d => verProducto(carro[d.i].id, +d.i), repetir: () => { carro = leer('ultimo', []).filter(sirve); cambioCarro(); verCarro(); },
   cupon: async () => { const c = $('cup').value.trim(); if (!c) return $('cup').focus(); try { cupon = await api('cupon', { codigo: c, subtotal: subtotal() }); clave = ''; verDatos(); avisar('Cupón aplicado'); } catch (e) { $('cuer').innerHTML = `<p class="er">${esc(e.message)}</p>`; } },
+  puntos: verPuntos, google: async () => { try { location.href = (await api(`tarjeta/${K.id}/google`, {})).link; } catch (e) { avisar(e.message); } },
+  sumarpunto: async d => { try { await crearTarjeta(); P[d.id] = await api(`pedido/${d.id}/tarjeta`, { tarjeta: K.id }); await traerTarjeta(); verPedido(d.id); avisar(P[d.id].estado === 'entregado' ? 'Listo' : 'Sumarás tu punto cuando recibas el pedido'); } catch (e) { avisar(e.message); } },
   sincupon: () => { cupon = null; clave = ''; verDatos(); },
   estrella: d => { const t = $('otxt')?.value; nota = +d.n; verPedido(viendo); if (t) $('otxt').value = t; },
   opinar: async d => { try { P[d.id] = await api(`pedido/${d.id}/opinion`, { estrellas: nota, opinion: $('otxt').value }); nota = 0; verPedido(d.id); } catch (e) { avisar(e.message); } },
@@ -249,6 +277,7 @@ $('hoja').addEventListener('input', e => { const t = e.target; if (t.dataset.d) 
 $('hoja').addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.ex) { el.extras = prod(el.id).extras.filter((_, i) => $('hoja').querySelector(`[data-ex="${i}"]`)?.checked).map(x => x.nombre); precioHoja(); }
+  if (t.name === 'premio') { premio = t.checked; clave = ''; verDatos(); $('hoja').querySelector('[name=premio]')?.focus({ preventScroll: true }); }
   if (t.name === 'op') { el.op = t.value; precioHoja(); }
   if (t.name === 'propina') { pct = +t.value; clave = ''; verDatos(); $('hoja').querySelector(`[name=propina][value="${pct}"]`)?.focus({ preventScroll: true }); }
   if (t.name === 'tipo' || t.name === 'pago') { datos[t.name] = t.value; clave = ''; verDatos(); $('hoja').querySelector(`[name=${t.name}][value=${t.value}]`)?.focus({ preventScroll: true }); }
@@ -260,7 +289,7 @@ addEventListener('resize', () => M && heroe());
 
 async function cargar() {
   const antes = JSON.stringify(M && [M.productos, M.tienda, M.local.abierta, M.top, M.nota]);
-  M = await api('menu'); ponerTema(M.tienda.tema);
+  M = await api('menu'); ponerTema(M.tienda.tema); traerTarjeta();
   if (JSON.stringify([M.productos, M.tienda, M.local.abierta, M.top, M.nota]) !== antes) { pintar(); if (vista === 'carro') verCarro(); }
 }
 async function partir() {

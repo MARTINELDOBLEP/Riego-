@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { CONFIG, PRODUCTOS } from './inicial.js';
+import { claseGoogle, hayApple, hayGoogle, linkGoogle, paseApple, puntosGoogle } from './wallet.js';
 import { Falla, ahoraChile, buscarCupon, armarPedido, estadoLocal, limpiarConfig, limpiarProducto, texto } from './reglas.js';
 
 const json = (d, status = 200, h = {}) => new Response(JSON.stringify(d), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...h } });
@@ -41,6 +42,7 @@ export class Tienda extends DurableObject {
       CREATE INDEX IF NOT EXISTS pedidos_dia ON pedidos(dia);
       CREATE INDEX IF NOT EXISTS pedidos_estado ON pedidos(estado);
       CREATE TABLE IF NOT EXISTS fotos(id TEXT PRIMARY KEY, tipo TEXT NOT NULL, datos BLOB NOT NULL);
+      CREATE TABLE IF NOT EXISTS tarjetas(id TEXT PRIMARY KEY, corto TEXT UNIQUE NOT NULL, t INTEGER NOT NULL, puntos INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0, premios INTEGER NOT NULL DEFAULT 0, ultimo TEXT NOT NULL DEFAULT '');
       CREATE TABLE IF NOT EXISTS usos(quien TEXT NOT NULL, t INTEGER NOT NULL);`);
     if (!this.fila("SELECT v FROM config WHERE k='tienda'")) {
       this.sql.exec("INSERT INTO config VALUES('tienda',?)", JSON.stringify(CONFIG));
@@ -81,7 +83,7 @@ export class Tienda extends DurableObject {
   async ruta(req, url) {
     const [, , a, id, accion] = url.pathname.split('/'), post = req.method === 'POST', ip = req.headers.get('cf-connecting-ip') || 'local';
     if (a === 'mp' && post) return this.avisoMP(req, url);
-    if (post && req.headers.get('origin') !== url.origin) throw new Falla('Origen no permitido.', 403);
+    if (post && a !== 'apple' && req.headers.get('origin') !== url.origin) throw new Falla('Origen no permitido.', 403);
     const cuerpo = async () => { const t = await req.text(); if (t.length > 6e4) throw new Falla('Demasiados datos.', 413); try { const v = JSON.parse(t); if (v && typeof v === 'object') return v; } catch {} throw new Falla('Datos inválidos.'); };
 
     if (a === 'menu') return json(this.menu());
@@ -91,6 +93,24 @@ export class Tienda extends DurableObject {
     }
     if (a === 'ws') return this.conectar(req, url);
     if (a === 'pedido' && post && !id) return this.crear(await cuerpo(), ip, url);
+    if (a === 'tarjeta') {
+      const c = this.config; if (!c.puntos) throw new Falla('La tarjeta de puntos no está activa.', 404);
+      if (post && !id) { this.frenar('tarjeta:' + ip, 20, 60, 'Espera un momento.'); return json(this.nuevaTarjeta()); }
+      const k = this.tarjeta(id); if (!k) throw new Falla('No encontramos esa tarjeta.', 404);
+      if (post && accion === 'google') {
+        if (!hayGoogle(this.env) || !c.logo) throw new Falla('Google Wallet no está conectado.', 503);
+        this.frenar('wallet:' + ip, 20, 10, 'Espera un momento.');
+        try { return json({ link: await linkGoogle(this.env, k, c, this.color(c)[0], url.origin) }); } catch (e) { console.error(e.message); throw new Falla('Google Wallet no está respondiendo. Tu tarjeta sigue guardada aquí.', 502); }
+      }
+      if (accion === 'apple') { this.frenar('wallet:' + ip, 20, 10, 'Espera un momento.'); return this.pase(k, url); }
+      return json(k);
+    }
+    // el iPhone pide aquí la tarjeta al día cuando la persona la actualiza (servicio web de Apple Wallet)
+    if (a === 'apple') {
+      const p = url.pathname.split('/').slice(4); // /api/apple/v1/passes/<tipo>/<serie>
+      if (p[0] === 'passes' && !post) { const k = this.tarjeta(p[2]); return k && req.headers.get('authorization') === 'ApplePass ' + k.id ? this.pase(k, url) : new Response('', { status: 401 }); }
+      return new Response('', { status: p[0] === 'devices' && !post ? 204 : 200 });
+    }
     if (a === 'cupon' && post) {
       const b = await cuerpo(); this.frenar('cupon:' + ip, 40, 10, 'Demasiados intentos. Espera unos minutos.');
       const { codigo, tipo, valor, minimo } = buscarCupon(b.codigo, this.config, Number(b.subtotal) || 0);
@@ -100,6 +120,10 @@ export class Tienda extends DurableObject {
       let o = this.pedido(id);
       if (!o) throw new Falla('No encontramos ese pedido.', 404);
       if (post && accion === 'cuenta') { if (o.tipo !== 'mesa') throw new Falla('Solo para pedidos en la mesa.'); if (!o.cuenta) this.guardar({ ...o, cuenta: Date.now() }); }
+      if (post && accion === 'tarjeta') {
+        const k = this.tarjeta((await cuerpo()).tarjeta); if (!k || !this.config.puntos) throw new Falla('No encontramos esa tarjeta.', 404);
+        o = this.pedido(id); if (!o.tarjeta && o.estado !== 'rechazado') this.guardar(this.sellar({ ...o, tarjeta: k.id }));
+      }
       if (post && accion === 'opinion') {
         const b = await cuerpo(), e = Number(b.estrellas);
         if (o.estado !== 'entregado') throw new Falla('Podrás opinar cuando recibas tu pedido.');
@@ -122,7 +146,7 @@ export class Tienda extends DurableObject {
     if (a === 'panel') {
       if (!await this.conSesion(req)) throw new Falla('Entra con tu clave.', 401);
       if (!post) return json(this.panel());
-      return this.cambiar(id, id === 'foto' ? req : await cuerpo());
+      return this.cambiar(id, id === 'foto' ? req : await cuerpo(), url.origin);
     }
     throw new Falla('No encontrado.', 404);
   }
@@ -130,7 +154,7 @@ export class Tienda extends DurableObject {
 
   menu() {
     const { cupones, ...c } = this.config;
-    return { tienda: c, ...this.resumen(), local: estadoLocal(c), ahora: ahoraChile(), online: !!this.env.MP_TOKEN, productos: this.productos };
+    return { tienda: c, wallet: { google: hayGoogle(this.env) && !!c.logo, apple: hayApple(this.env) && !!c.logo }, ...this.resumen(), local: estadoLocal(c), ahora: ahoraChile(), online: !!this.env.MP_TOKEN, productos: this.productos };
   }
   /** Lo más pedido del último mes y la nota promedio, con pedidos reales. Se recalcula cada 5 minutos. */
   resumen() {
@@ -142,6 +166,28 @@ export class Tienda extends DurableObject {
     this._res = { t: Date.now(), d };
     return d;
   }
+  /* ---- tarjeta de puntos ---- */
+  tarjeta(id) { return /^[a-z0-9]{20}$/.test(id || '') ? this.fila('SELECT * FROM tarjetas WHERE id=?', id) : undefined; }
+  nuevaTarjeta() {
+    for (;;) { const id = azar(20), corto = azar(6).toUpperCase(); if (this.fila('SELECT id FROM tarjetas WHERE corto=?', corto)) continue; this.sql.exec('INSERT INTO tarjetas(id,corto,t) VALUES(?,?,?)', id, corto, Date.now()); return this.tarjeta(id); }
+  }
+  /** Un punto por día y por tarjeta: pedir tres veces en la misma mesa es una sola visita. */
+  sumar(k) {
+    const hoy = ahoraChile().fecha; if (!k || k.ultimo === hoy) return false;
+    this.sql.exec('UPDATE tarjetas SET puntos=puntos+1, total=total+1, ultimo=? WHERE id=?', hoy, k.id); this.alWallet(k.id); return true;
+  }
+  sellar(o) {
+    const c = this.config;
+    if (!c.puntos || o.estado !== 'entregado' || !o.tarjeta || o.sellado || o.total - (o.envio || 0) - (o.propina || 0) < c.puntosMinimo) return o;
+    return { ...o, sellado: this.sumar(this.tarjeta(o.tarjeta)) ? 1 : 2 }; // 2 = ya había sumado hoy
+  }
+  alWallet(id) { this.avisar('tarjeta:' + id); if (hayGoogle(this.env)) this.ctx.waitUntil(puntosGoogle(this.env, this.tarjeta(id), this.config).catch(e => console.error(e.message))); }
+  color(c) { const t = { brasa: ['#c2251a', '#ffe9c4'], noche: ['#2a211c', '#ff9b3d'], huerta: ['#1f5c38', '#ffe04a'], mar: ['#0b4f8a', '#d8f1ff'], dulce: ['#b81f5c', '#ffe9d2'], cafe: ['#4a2615', '#f6dfb8'] }; return t[c.tema] || t.brasa; }
+  pase(k, url) {
+    const c = this.config, i = c.logo && this.fila('SELECT datos FROM fotos WHERE id=?', c.logo);
+    if (!hayApple(this.env) || !i) throw new Falla('Apple Wallet no está conectado.', 503);
+    return new Response(paseApple(this.env, k, c, ...this.color(c), url.origin, new Uint8Array(i.datos)), { headers: { 'content-type': 'application/vnd.apple.pkpass', 'content-disposition': 'attachment; filename="puntos.pkpass"', 'cache-control': 'no-store', 'last-modified': new Date().toUTCString() } });
+  }
   publico(o) { const { clave, mp, ...v } = o; return v; }
 
   async conectar(req, url) {
@@ -149,7 +195,7 @@ export class Tienda extends DurableObject {
     if (req.headers.get('origin') !== url.origin) throw new Falla('Origen no permitido.', 403);
     const c = url.searchParams.get('canal') || 'menu', canales = ['menu'];
     if (c === 'panel') { if (!await this.conSesion(req)) throw new Falla('Entra con tu clave.', 401); canales.push('panel'); }
-    else for (const i of c.split(',').slice(0, 8)) if (/^[a-z0-9]{20}$/.test(i)) canales.push('pedido:' + i);
+    else for (const i of c.split(',').slice(0, 8)) if (/^t-[a-z0-9]{20}$/.test(i)) canales.push('tarjeta:' + i.slice(2)); else if (/^[a-z0-9]{20}$/.test(i)) canales.push('pedido:' + i);
     const [cli, srv] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(srv, canales);
     return new Response(null, { status: 101, webSocket: cli });
@@ -164,11 +210,14 @@ export class Tienda extends DurableObject {
     let o = ya();
     if (!o) {
       if (b.cupon) this.frenar('cupon:' + ip, 40, 10, 'Demasiados intentos. Espera unos minutos.');
-      const c = this.config, n = armarPedido(b, c, this.productos, !!this.env.MP_TOKEN);
+      const v_ = {}, c = this.config, n = armarPedido(b, c, this.productos, !!this.env.MP_TOKEN);
       if (n.cupon && c.cupones.find(k => k.codigo === n.cupon).unico && this.fila("SELECT id FROM pedidos WHERE estado<>'rechazado' AND json_extract(v,'$.cupon')=? AND json_extract(v,'$.telefono')=?", n.cupon, n.telefono)) throw new Falla('Ya usaste ese cupón.', 400, { cupon: true });
       this.frenar('pedir:' + ip, 20, 10, 'Hiciste muchos pedidos seguidos. Espera unos minutos.');
+      const tj = c.puntos ? this.tarjeta(b.tarjeta) : undefined;
+      if (n.premio) { if (!tj || tj.puntos < c.puntosMeta) throw new Falla('Todavía no juntas los puntos para el premio.', 409, { premio: true }); this.sql.exec('UPDATE tarjetas SET puntos=puntos-?, premios=premios+1 WHERE id=?', c.puntosMeta, tj.id); v_.costo = c.puntosMeta; this.alWallet(tj.id); }
+      if (tj) v_.tarjeta = tj.id;
       const id = azar(20), num = (this.fila('SELECT max(num) n FROM pedidos').n || 100) + 1, t = Date.now(), { total, ...v } = n;
-      this.sql.exec('INSERT INTO pedidos VALUES(?,?,?,?,?,?,?,?)', id, num, b.clave, t, ahoraChile(t).fecha, n.pago === 'online' ? 'pago' : 'nuevo', total, JSON.stringify({ ...v, pagado: false, ...(n.hora ? {} : { estimada: t + (n.tipo === 'delivery' ? c.minutosDelivery : c.minutos) * 6e4 }) }));
+      this.sql.exec('INSERT INTO pedidos VALUES(?,?,?,?,?,?,?,?)', id, num, b.clave, t, ahoraChile(t).fecha, n.pago === 'online' ? 'pago' : 'nuevo', total, JSON.stringify({ ...v, ...v_, pagado: false, ...(n.hora ? {} : { estimada: t + (n.tipo === 'delivery' ? c.minutosDelivery : c.minutos) * 6e4 }) }));
       o = this.pedido(id);
       this.avisar('panel');
     }
@@ -226,16 +275,24 @@ export class Tienda extends DurableObject {
     const dias = this.sql.exec("SELECT dia, sum(total - coalesce(json_extract(v,'$.propina'),0)) total, count(*) n FROM pedidos WHERE estado NOT IN ('pago','rechazado') GROUP BY dia ORDER BY dia DESC LIMIT 14").toArray();
     const c = this.config, usos = Object.fromEntries(this.sql.exec("SELECT json_extract(v,'$.cupon') k, count(*) n FROM pedidos WHERE estado NOT IN ('pago','rechazado') AND json_extract(v,'$.cupon') IS NOT NULL GROUP BY k").toArray().map(r => [r.k, r.n]));
     const opiniones = this.sql.exec("SELECT * FROM pedidos WHERE json_extract(v,'$.estrellas') IS NOT NULL ORDER BY t DESC LIMIT 30").toArray().map(r => { const o = this.leer(r); return { num: o.num, t: o.t, nombre: o.nombre, estrellas: o.estrellas, opinion: o.opinion }; });
-    return { ...this.menu(), tienda: c, usos, opiniones, hoy, pedidos: lista, dias };
+    const tarjetas = this.fila('SELECT count(*) n, coalesce(sum(total),0) puntos, coalesce(sum(premios),0) premios FROM tarjetas');
+    return { ...this.menu(), tienda: c, tarjetas, conectado: { google: hayGoogle(this.env), apple: hayApple(this.env) }, usos, opiniones, hoy, pedidos: lista, dias };
   }
-  async cambiar(que, b) {
+  async cambiar(que, b, origen) {
     if (que === 'estado') {
       const o = this.pedido(String(b.id));
       if (!o) throw new Falla('Ese pedido no existe.', 404);
       if (o.estado !== b.estado) {
         if (!PASOS[o.estado].includes(b.estado)) throw new Falla('Ese pedido ya cambió. Actualizamos la lista.', 409);
-        this.guardar({ ...o, estado: b.estado, motivo: b.estado === 'rechazado' ? String(b.motivo ?? '').slice(0, 120) : o.motivo });
+        if (b.estado === 'rechazado' && o.costo && this.tarjeta(o.tarjeta)) { this.sql.exec('UPDATE tarjetas SET puntos=puntos+?, premios=premios-1 WHERE id=?', o.costo, o.tarjeta); this.alWallet(o.tarjeta); }
+        this.guardar(this.sellar({ ...o, estado: b.estado, motivo: b.estado === 'rechazado' ? String(b.motivo ?? '').slice(0, 120) : o.motivo }));
       }
+    } else if (que === 'puntos') {
+      const c = this.config, k = this.fila('SELECT * FROM tarjetas WHERE corto=?', texto(b.corto, 12).toUpperCase().replace(/[^A-Z0-9]/g, ''));
+      if (!k) throw new Falla('No existe una tarjeta con ese código.', 404);
+      if (b.accion === 'sumar' && !this.sumar(k)) throw new Falla('Esa tarjeta ya sumó su punto de hoy.', 409);
+      if (b.accion === 'premio') { if (k.puntos < c.puntosMeta) throw new Falla('Todavía no junta los puntos.', 409); this.sql.exec('UPDATE tarjetas SET puntos=puntos-?, premios=premios+1 WHERE id=?', c.puntosMeta, k.id); this.alWallet(k.id); }
+      const { id, ...v } = this.tarjeta(k.id); return json(v);
     } else if (que === 'demora') {
       const o = this.pedido(String(b.id));
       if (!o || !o.estimada || !['nuevo', 'preparando', 'listo', 'camino'].includes(o.estado)) throw new Falla('Ese pedido ya cambió. Actualizamos la lista.', 409);
@@ -272,6 +329,7 @@ export class Tienda extends DurableObject {
     } else if (que === 'config') {
       this.sql.exec("UPDATE config SET v=? WHERE k='tienda'", JSON.stringify(limpiarConfig(b, this.config)));
       this.avisar('menu');
+      const c = this.config; if (c.puntos && c.logo && hayGoogle(this.env)) this.ctx.waitUntil(claseGoogle(this.env, c, this.color(c)[0], origen).catch(e => console.error(e.message)));
     } else throw new Falla('No encontrado.', 404);
     return json(this.panel());
   }

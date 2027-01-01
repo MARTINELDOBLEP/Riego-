@@ -12,10 +12,12 @@ try {
   await pa.fill('#clave', 'clave-de-prueba'); await pa.click('#entrar button'); await pa.waitForSelector('.nt'); await foto(pa, 'p0');
   await pa.click('[data-tab=ajustes]'); await pa.fill('#a-nombre', 'Brasa Burger'); await pa.fill('#a-whatsapp', '9 8765 4321'); await pa.fill('#a-direccion', 'Av. Ejemplo 123'); await pa.check('#a-transferencia'); await pa.fill('#a-datosTransferencia', 'Banco de Ejemplo\nCuenta 555');
   await pa.fill('#a-gratisDesde', '20.000'); await pa.click('[data-mcup]'); await pa.fill('[data-k=codigo]', 'hola10'); await pa.fill('[data-k=valor]', '10');
+  await pa.check('#a-puntos'); await pa.fill('#a-lugar', 'https://www.google.com/maps/@-33.44890,-70.66930,17z'); await pa.fill('#a-puntosMensaje', '¿Una Doble Brasa?');
   for (let i = 0; i < 7; i++) { await pa.fill('#h-de' + i, '00:00'); await pa.fill('#h-a' + i, '00:00'); }
   await foto(pa, 'p1'); await pa.click('#fa .guardar button'); await pa.waitForFunction(() => document.querySelector('#nom').textContent === 'Brasa Burger'); await pa.click('#abrir'); await pa.waitForSelector('#abrir[aria-checked=true]'); await pa.click('[data-tab=pedidos]');
   const m = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, c = await nueva(m, '/');
   await c.waitForSelector('.pr'); await c.waitForTimeout(400); await foto(c, 'c0'); assert.ok(await c.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'sin desborde');
+  await c.click('[data-a=puntos]'); await c.waitForSelector('.qr svg'); assert.equal(await c.locator('.wal').count(), 2); const corto = await texto(c, '.tarj > b'); await foto(c, 'k0'); await c.click('[data-a=x]');
   await c.click('#info button'); await c.check('[data-ex="0"]'); await c.fill('#pnota', 'sin cebolla <b>'); await foto(c, 'c1'); await c.click('#pb'); await c.click('#barra'); await c.click('[data-a=editar]'); assert.equal(await c.inputValue('#pnota'), 'sin cebolla <b>'); assert.ok(await c.isChecked('[data-ex="0"]')); await c.click('#pb');
   assert.match(await texto(c, '.gra'), /10\.300/); await c.click('[data-a=sumar][data-id=p5]'); await foto(c, 'c2');
   assert.match(await texto(c, '.sm.t'), /12\.900/); await c.click('[data-a=datos]'); await c.click('#env'); assert.match(await texto(c, '#err'), /nombre.*celular/i);
@@ -26,6 +28,8 @@ try {
   await pa.waitForSelector('.c.nuevo'); assert.match(await texto(pa, '.c.nuevo'), /Ana Prueba.*sin cebolla <b>/); await foto(pa, 'p2');
   await pa.click('[data-est=preparando]'); await c.waitForFunction(() => document.querySelector('.ya')?.textContent === 'Preparando'); const h0 = await texto(c, '.hr'); await pa.click('[data-dem]'); await c.waitForFunction(h => document.querySelector('.hr').innerText.replace(/\s+/g, ' ') !== h, h0);
   await pa.click('[data-est=listo]'); await pa.click('[data-est=camino]'); await pa.click('.c.camino [data-est=entregado]'); await c.click('[data-a=estrella][data-n="5"]'); await c.fill('#otxt', 'Muy rica'); await c.click('[data-a=opinar]'); await c.waitForSelector('.nt:has-text("★★★★★")');
+  assert.match(await texto(c, '#hc'), /Sumaste un punto. Te faltan 9 puntos para Papas/); await foto(c, 'k1');
+  await pa.click('[data-tab=puntos]'); await pa.fill('#k-corto', corto); await pa.click('#fk button'); await pa.waitForSelector('[data-kacc=sumar]'); assert.match(await texto(pa, '#kres'), /1 de 10/); await pa.click('[data-kacc=sumar]'); await pa.waitForFunction(() => /ya sumó/.test(document.querySelector('#toast').textContent)); await foto(pa, 'k2');
   // se acaba un producto que el cliente ya tiene en el carro
   await c.click('[data-a=x]'); assert.match(await texto(c, '#otra'), /Doble Brasa, 1 × Papas/); await foto(c, 'c0b');
   await c.fill('#busca', 'POLLOS'); assert.equal(await c.locator('.cat .pr:visible').count(), 1); await c.fill('#busca', 'sushi'); assert.ok(await c.isVisible('#nada')); await c.fill('#busca', '');
@@ -45,6 +49,6 @@ try {
   await e.evaluate(() => scrollTo(0, 620)); await e.waitForTimeout(500); await foto(e, 'e1'); assert.ok(await e.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'sin desborde');
   // colores: cada tema se aplica en vivo en la tienda abierta
   for (const k of ['noche', 'huerta', 'mar', 'dulce', 'cafe']) { await pa.evaluate(async k => { const d = await (await fetch('/api/panel')).json(); await fetch('/api/panel/config', { method: 'POST', body: JSON.stringify({ ...d.tienda, tema: k }) }); }, k); await q.evaluate(() => document.querySelector('#hoja').close()); await q.waitForFunction(k => document.documentElement.style.getPropertyValue('--bg') === { noche: '#14110f', huerta: '#f6f8ec', mar: '#f1f8fb', dulce: '#fff4f6', cafe: '#faf4ea' }[k], k); await q.waitForTimeout(600); await foto(q, 't-' + k); if (k === 'noche') { await q.click('#info button'); await foto(q, 't-noche2'); await q.click('[data-a=x]'); } }
-  await pa.click('[data-tab=pedidos]'); await pa.click('[data-tab=ajustes]'); await pa.locator('.temas').scrollIntoViewIfNeeded(); await foto(pa, 'p6'); await pa.locator('#cupones').scrollIntoViewIfNeeded(); await foto(pa, 'p7');
+  await pa.click('[data-tab=pedidos]'); await pa.click('[data-tab=ajustes]'); await pa.locator('.temas').scrollIntoViewIfNeeded(); await foto(pa, 'p6'); await pa.locator('#cupones').scrollIntoViewIfNeeded(); await foto(pa, 'p7'); assert.equal(await pa.inputValue('#a-lugar'), '-33.4489, -70.6693'); await pa.locator('#a-puntos').scrollIntoViewIfNeeded(); await pa.evaluate(() => scrollBy(0, 400)); await foto(pa, 'k3');
   console.log('OK: recorrido completo');
 } catch (e) { console.error(e.message.slice(0, 900), e.stack.split('\n').filter(l => /pantallas/.test(l))[0]); process.exitCode = 1; } finally { await b.close(); T.cerrar(); }

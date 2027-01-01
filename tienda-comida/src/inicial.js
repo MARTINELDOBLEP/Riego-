@@ -9,6 +9,7 @@ export const CONFIG = {
   zonas: [{ id: 'z1', nombre: 'Cerca del local', costo: 2000 }],
   efectivo: true, tarjeta: true, transferencia: false, datosTransferencia: '', propina: true,
   cupones: [],
+  puntos: false, puntosMeta: 10, puntosPremio: 'Papas fritas gratis', puntosValor: 3200, puntosMinimo: 5000, puntosMensaje: '', lat: 0, lng: 0, logo: '', logoDe: '',
   horario: Array.from({ length: 7 }, () => ({ ...dia })), // 0 = domingo
 };
 const X = [{ nombre: 'Extra queso', precio: 800 }, { nombre: 'Extra carne', precio: 2200 }];
