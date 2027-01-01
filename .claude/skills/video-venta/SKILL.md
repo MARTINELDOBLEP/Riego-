@@ -38,12 +38,16 @@ description: Hacer un video vertical profesional para vender algo (tienda, produ
   La música baja sola cuando hay voz.
 
 ## Voz
-- Preferida: Piper `es_MX-claude-high` (`pip install piper-tts`; modelo en las descargas `tts-models` de
-  k2-fsa/sherpa-onnx en GitHub). `length_scale=0.95`.
-- No gustaron: Kokoro `em_alex` (se escucha mal). Kokoro `ef_dora` se usó antes; el usuario pidió algo más real.
+- Lo que quiere el usuario: voz chilena y real. Opción: `edge-tts`, voces `es-CL-CatalinaNeural` y
+  `es-CL-LorenzoNeural` (requiere permitir `speech.platform.bing.com`; es un servicio no oficial, sin garantía,
+  y el texto del guion se envía a Microsoft). Aún no probadas: actualizar cuando se escuchen.
+- La que más gustó hasta ahora: Piper `es_AR-daniela-high` ("se siente muy real"; es argentina).
+- Reserva: Piper `es_MX-claude-high`. Modelos Piper: descargas `tts-models` de k2-fsa/sherpa-onnx en GitHub,
+  `pip install piper-tts`.
+- No gustaron: Kokoro `em_alex`; Kokoro `ef_dora` se sentía poco real.
 - Palabras en inglés escritas como suenan en la narración ("fud trak"), bien escritas en pantalla.
-- Lo más real es una persona: ofrecer grabar la voz propia y montar el video sobre esa grabación.
-- Revisar transcribiendo con Whisper, y decir que no se escuchó de verdad.
+- Lo más real es una persona: ofrecer montar el video sobre una grabación propia.
+- Dar a elegir la voz con muestras cortas antes de animar. Revisar transcribiendo, y decir que no se escuchó.
 
 ## Revisión antes de entregar
 - Hoja de cuadros: nada encimado, cortado ni vacío; textos legibles en celular.
