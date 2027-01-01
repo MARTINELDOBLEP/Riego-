@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="es-CL"><head><meta charset="utf-8">
+<title>Panel del local</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="panel.css">
+</head><body>
+<form id="entrar" hidden><h1>Panel del local</h1><label class="cp">Clave<input id="clave" type="password" autocomplete="current-password" required></label><p id="eerr" class="er" role="alert" hidden></p><button>Entrar</button></form>
+<div id="app" hidden>
+<header><div class="fila"><h1 id="nom"></h1><button id="abrir" role="switch"></button></div><nav id="tabs"></nav></header>
+<p id="red" role="status" hidden>Sin conexión. Reintentando…</p>
+<button id="sonido" hidden>Toca aquí para activar el sonido de los pedidos</button>
+<main id="v"></main></div>
+<dialog id="dlg"><div id="dc"></div></dialog><div id="toast" role="status" hidden></div><div id="imp"></div>
+<script src="qrcode.js"></script><script type="module" src="panel.js"></script>
+</body></html>

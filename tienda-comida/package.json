@@ -1,0 +1,16 @@
+{
+  "name": "tienda-comida",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node pruebas/servidor.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  },
+  "dependencies": {
+    "node-forge": "^1.7.0"
+  }
+}
